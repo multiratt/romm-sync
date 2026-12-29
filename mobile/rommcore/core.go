@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 
 	"romm-sync/internal/config"
 	"romm-sync/internal/downloader"
@@ -40,6 +41,23 @@ type Engine struct {
 	dlCancel     context.CancelFunc
 	raVersionStr string
 	raMenuScale  string
+}
+
+// SetTimeZone configures Go's process-wide local timezone so log timestamps
+// and formatted times match the host device on Android.
+func SetTimeZone(tzID string, offsetSeconds int) {
+	tzID = strings.TrimSpace(tzID)
+	if tzID != "" {
+		if loc, err := time.LoadLocation(tzID); err == nil && loc != nil {
+			time.Local = loc
+			return
+		}
+	}
+	name := tzID
+	if name == "" {
+		name = "LOCAL"
+	}
+	time.Local = time.FixedZone(name, offsetSeconds)
 }
 
 // NewEngine initializes the shared Go core for Android (or any host).

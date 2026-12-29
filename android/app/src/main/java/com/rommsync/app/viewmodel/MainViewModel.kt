@@ -410,7 +410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLists()
                 _state.value.activeDetail?.let { openGameDetail(it.id, pushRoute = false) }
                 val msg = buildString {
-                    append("Sync done: ↑${res.uploaded} ↓${res.downloaded}")
+                    append("Sync done")
                     if (res.conflicts.isNotEmpty()) append(" · ${res.conflicts.size} conflict(s)")
                     if (res.errors.isNotEmpty()) append(" · ${res.errors.size} error(s)")
                 }
@@ -563,7 +563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 openGameDetail(romId, pushRoute = false)
                 refreshOnlineAndDashboard()
                 _state.update {
-                    it.copy(busyMessage = null, snackbarMessage = "Synced: ↑${res.uploaded} ↓${res.downloaded}")
+                    it.copy(busyMessage = null, snackbarMessage = "Synced")
                 }
             }.onFailure { err ->
                 _state.update { it.copy(busyMessage = null, snackbarMessage = "Sync failed: ${err.message}") }
@@ -659,6 +659,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onHostResumed() {
+        RommCoreRepository.syncTimeZone()
         val sessionId = _state.value.activeSessionId
         val ctx = getApplication<Application>()
         if (sessionId == null) {
@@ -1389,7 +1390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         busyMessage = null,
-                        snackbarMessage = "BIOS sync: ↓${res.downloaded} ↑${res.uploaded} skip ${res.skipped}",
+                        snackbarMessage = "BIOS synced",
                     )
                 }
             }.onFailure { err ->

@@ -14,6 +14,7 @@ import com.rommsync.app.platform.DeviceInfoHelper
 import com.rommsync.app.platform.StoragePermissionHelper
 import rommcore.Engine
 import rommcore.ProgressListener
+import java.util.TimeZone
 import rommcore.Rommcore
 
 object RommCoreRepository {
@@ -30,7 +31,16 @@ object RommCoreRepository {
     @Volatile
     private var imageLoader: ImageLoader? = null
 
+    fun syncTimeZone() {
+        runCatching {
+            val tz = TimeZone.getDefault()
+            val offsetSec = tz.getOffset(System.currentTimeMillis()) / 1000
+            Rommcore.setTimeZone(tz.id, offsetSec.toLong())
+        }
+    }
+
     fun ensureInitialized(context: Context): Engine {
+        syncTimeZone()
         engine?.let { return it }
         synchronized(this) {
             engine?.let { return it }

@@ -887,24 +887,24 @@ fun SettingsScreen(
                                                 arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"),
                                             )
                                         },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                         modifier = Modifier.heightIn(min = 42.dp),
-                                    ) { Text("Import .zip", maxLines = 1, softWrap = false) }
+                                    ) { Text("Import", maxLines = 1, softWrap = false) }
                                     OutlinedButton(
                                         onClick = { showExportRaZipDialog = true },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                         modifier = Modifier.heightIn(min = 42.dp),
-                                    ) { Text("Export .zip", maxLines = 1, softWrap = false) }
+                                    ) { Text("Export", maxLines = 1, softWrap = false) }
                                     OutlinedButton(
                                         onClick = { showNewConfigDialog = true },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                         modifier = Modifier.heightIn(min = 42.dp),
-                                    ) { Text("+ New File") }
+                                    ) { Text("New File", maxLines = 1, softWrap = false) }
                                     OutlinedButton(
                                         onClick = onRefreshRaConfigs,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                         modifier = Modifier.heightIn(min = 42.dp),
-                                    ) { Text("Refresh") }
+                                    ) { Text("Refresh", maxLines = 1, softWrap = false) }
                                 }
                             }
                         }

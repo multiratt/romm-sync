@@ -2,7 +2,9 @@ package com.rommsync.app.ui.screens
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +20,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
@@ -37,6 +46,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -49,6 +59,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -426,7 +438,7 @@ fun AdaptiveAppShell(
 
     Scaffold(
         containerColor = RommColors.Background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbarHostState) { data -> ModernToastBanner(data) } },
         bottomBar = {
             if (!isLandscape) {
                 NavigationBar(containerColor = RommColors.Surface) {
@@ -471,6 +483,78 @@ fun AdaptiveAppShell(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 contentBody()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModernToastBanner(data: SnackbarData) {
+    val msg = data.visuals.message
+    val lower = msg.lowercase()
+    val (accent, icon) = when {
+        "failed" in lower || "error" in lower || "could not" in lower || "missing" in lower || "not installed" in lower ->
+            RommColors.BadgeConflict to Icons.Default.ErrorOutline
+        "conflict" in lower || "warning" in lower || "offline" in lower || "cancel" in lower || "allow " in lower ->
+            RommColors.BadgeQueue to Icons.Default.WarningAmber
+        "sync done" in lower || "synced" in lower || "downloaded" in lower || "uploaded" in lower ||
+            "saved" in lower || "applied" in lower || "exported" in lower || "imported" in lower ||
+            "connected" in lower || "cleared" in lower || "removed" in lower || "duplicated" in lower ||
+            "resolved" in lower || "core set" in lower || "up to date" in lower ||
+            "already on latest" in lower || "signed out" in lower ->
+            RommColors.BadgeSync to Icons.Default.CheckCircle
+        else ->
+            RommColors.Primary to Icons.Default.Info
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF1C2230),
+            border = BorderStroke(1.dp, RommColors.Border),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .clickable { data.dismiss() },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(accent),
+                )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = msg,
+                    color = RommColors.TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                data.visuals.actionLabel?.let { label ->
+                    TextButton(onClick = { data.performAction() }) {
+                        Text(label, color = accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

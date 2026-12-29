@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestEngineInitConfigAndQRValidation(t *testing.T) {
@@ -92,5 +93,25 @@ func TestEngineInitConfigAndQRValidation(t *testing.T) {
 	}
 	if err := eng.ClearLogs(); err != nil {
 		t.Errorf("ClearLogs: %v", err)
+	}
+}
+
+func TestSetTimeZone(t *testing.T) {
+	orig := time.Local
+	defer func() { time.Local = orig }()
+
+	SetTimeZone("Asia/Bangkok", 0)
+	ut := time.Date(2026, 12, 29, 7, 57, 0, 0, time.UTC)
+	local := ut.In(time.Local)
+	if _, off := local.Zone(); off != 7*3600 {
+		t.Fatalf("Asia/Bangkok offset = %d, want %d", off, 7*3600)
+	}
+	if local.Hour() != 14 || local.Minute() != 57 {
+		t.Fatalf("Asia/Bangkok local time = %s, want 14:57", local.Format("15:04"))
+	}
+
+	SetTimeZone("Unknown/CustomZone", 3600)
+	if _, off := ut.In(time.Local).Zone(); off != 3600 {
+		t.Fatalf("fallback fixed zone offset = %d, want 3600", off)
 	}
 }
