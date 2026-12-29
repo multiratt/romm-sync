@@ -640,7 +640,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val launchLayout = GamepadSupport.resolvedLayout(launchProf, launchState.connectedControllers, launchState.config.buttonLayout)
                 val launchInputLines = GamepadSupport.buildRetroArchAndroidInputLines(launchProf, launchLayout)
                 RommCoreRepository.setAndroidInputOverrides(launchInputLines)
-                logInputEvent("launch profile=\"$launchProfKey\" layout=$launchLayout override=${launchProf.overrideInGame} overrideLines=${launchInputLines.lines().count { it.isNotBlank() }}")
+                logInputEvent("launch profile=\"$launchProfKey\" layout=$launchLayout override=${launchProf.overrideInGame} summary=(${GamepadSupport.summarizeOverrides(launchProf, launchLayout)}) lines=${launchInputLines.lines().count { it.isNotBlank() }}")
                 val quitOnFocusLoss = _state.value.forceCleanRetroArchExit
                 val intent: Intent = RetroArchLauncher.buildLaunchIntent(ctx, spec, pkg, quitOnFocusLoss)
                 RommCoreRepository.logMessage(
@@ -1678,6 +1678,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val st = _state.value
                 val pkg = st.selectedRetroArchPkg.ifBlank { "com.retroarch.aarch64" }
                 val raVer = st.installedRetroArch.firstOrNull { it.packageName == pkg }?.versionName.orEmpty().ifBlank { "unknown" }
+                val cfg = st.config
+                val inputDiag = GamepadSupport.buildInputProfilesDiagnostic(
+                    connected = st.connectedControllers,
+                    profiles = st.inputProfiles,
+                    editingKey = st.editingInputProfileKey,
+                    activeMode = st.activeInputProfileMode,
+                    fallbackLayout = cfg.buttonLayout,
+                )
                 val androidSummary = listOf(
                     "app_version=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     "device=${Build.MANUFACTURER} ${Build.MODEL}",
@@ -1688,6 +1696,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "force_clean_exit=${st.forceCleanRetroArchExit}",
                     "ra_menu_scale=${st.raMenuScale.ifBlank { "auto" }}",
                     "all_files_access=${st.hasStoragePermission}",
+                    "home_layout=${cfg.homeLayout}",
+                    "button_layout=${cfg.buttonLayout}",
+                    "show_header_clock=${cfg.showHeaderClock}",
+                    "show_header_battery=${cfg.showHeaderBattery}",
+                    "auto_sync_on_startup=${cfg.autoSyncOnStartup}",
+                    "auto_sync_on_reconnect=${cfg.autoSyncOnReconnect}",
+                    "auto_sync_on_play=${cfg.autoSyncOnPlay}",
+                    "sync_states=${cfg.syncStates}",
+                    "extract_archives=${cfg.extractArchives}",
+                    "default_save_slot=${cfg.defaultSaveSlot}",
+                    "backup_keep_count=${cfg.backupKeepCount}",
+                    "log_level=${cfg.logLevel}",
+                    "skipped_update_ver=${cfg.skippedUpdateVer}",
+                    "",
+                    "[Input Profiles]",
+                    inputDiag,
                 ).joinToString("\n")
 
                 val (content, modeTag, label) = when (mode) {

@@ -12,7 +12,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -68,6 +71,12 @@ class MainActivity : ComponentActivity() {
                 val sizeClass = calculateWindowSizeClass(this)
                 val isWide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(RommColors.Background)
+                        .windowInsetsPadding(WindowInsets.systemBars),
+                ) {
                 when {
                     !ui.initialized -> {
                         Box(
@@ -101,6 +110,7 @@ class MainActivity : ComponentActivity() {
                             onExitApp = { finish() },
                         )
                     }
+                }
                 }
             }
         }

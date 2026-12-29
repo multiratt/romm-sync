@@ -1233,10 +1233,9 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                val previewLines = GamepadSupport.buildRetroArchAndroidInputLines(activeProf, resolvedLayout)
-                                    .lines().count { it.isNotBlank() }
+                                val ovSummary = GamepadSupport.summarizeOverrides(activeProf, resolvedLayout)
                                 val ovSub = if (activeProf.overrideInGame) {
-                                    "ON — writes $previewLines input_player1_* keys to retroarch-session.cfg"
+                                    "ON — $ovSummary"
                                 } else {
                                     "OFF — lets RetroArch autoconfig handle games cleanly"
                                 }
@@ -1246,6 +1245,22 @@ fun SettingsScreen(
                                     activeProf.overrideInGame,
                                 ) { checked ->
                                     onUpdateInputProfile { it.copy(overrideInGame = checked) }
+                                }
+                                if (activeProf.overrideInGame) {
+                                    Text("D-Pad Mode", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("hat" to "Hat (Default)", "keys" to "KeyEvent (19-22)", "analog_left" to "Left Stick").forEach { (dm, label) ->
+                                            if (activeProf.dpadMode == dm) {
+                                                Button(onClick = { onUpdateInputProfile { it.copy(dpadMode = dm) } }, modifier = Modifier.heightIn(min = 32.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                                                    Text(label, fontSize = 11.sp)
+                                                }
+                                            } else {
+                                                OutlinedButton(onClick = { onUpdateInputProfile { it.copy(dpadMode = dm) } }, modifier = Modifier.heightIn(min = 32.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                                                    Text(label, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedButton(onClick = onToggleInputProfileLock, modifier = Modifier.heightIn(min = 36.dp)) {

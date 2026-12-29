@@ -28,6 +28,7 @@ data class ConnectedController(
 @Serializable
 data class AndroidInputProfile(
     val buttonLayout: String = "auto", // "auto" | "xbox" | "nintendo"
+    val dpadMode: String = "hat", // "hat" | "keys" | "analog_left"
     val overrideInGame: Boolean = false,
     val navMap: Map<String, Int> = emptyMap(), // action key -> KeyEvent.KEYCODE_* (-1 = cleared)
     val navSources: Map<String, String> = emptyMap(), // action key -> "KeyEvent" | "Motion/LTRIGGER" | ...
@@ -324,16 +325,18 @@ object GamepadSupport {
                     out += "input_player1_${slot}_btn = \"nul\""
                     out += "input_player1_${slot}_axis = \"$altAxis\""
                 }
-                src.startsWith("Motion/") || code == defaultKeyCodeForAction(actionKey, layout) -> {
+                src.startsWith("Motion/") -> {
                     out += "input_player1_${slot}_btn = \"nul\""
                     out += "input_player1_${slot}_axis = \"$defaultAxis\""
                 }
-                code > 0 -> {
+                src == "KeyEvent" && code > 0 -> {
+                    // Explicit digital trigger (e.g. Switch Pro, 8BitDo Switch/DInput, generic HID).
                     out += "input_player1_${slot}_btn = \"$code\""
                     out += "input_player1_${slot}_axis = \"nul\""
                 }
                 else -> {
-                    out += "input_player1_${slot}_btn = \"nul\""
+                    // Unknown/default source: dual-mode works for both digital and analog triggers.
+                    out += "input_player1_${slot}_btn = \"${if (code > 0) code.toString() else "nul"}\""
                     out += "input_player1_${slot}_axis = \"$defaultAxis\""
                 }
             }
@@ -346,11 +349,28 @@ object GamepadSupport {
             out += "input_menu_toggle_btn = \"$guideCode\""
         }
 
-        // D-Pad hat & analog sticks (RetroArch android_input.c standard indices).
-        out += "input_player1_up_btn = \"h0up\""
-        out += "input_player1_down_btn = \"h0down\""
-        out += "input_player1_left_btn = \"h0left\""
-        out += "input_player1_right_btn = \"h0right\""
+        // D-Pad mode (hat default works across modern BT controllers; keys/analog_left for edge cases).
+        when (profile.dpadMode.lowercase().trim()) {
+            "keys" -> {
+                out += "input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""
+                out += "input_player1_down_btn = \"${KeyEvent.KEYCODE_DPAD_DOWN}\""
+                out += "input_player1_left_btn = \"${KeyEvent.KEYCODE_DPAD_LEFT}\""
+                out += "input_player1_right_btn = \"${KeyEvent.KEYCODE_DPAD_RIGHT}\""
+            }
+            "analog_left" -> {
+                out += "input_player1_up_btn = \"h0up\""
+                out += "input_player1_down_btn = \"h0down\""
+                out += "input_player1_left_btn = \"h0left\""
+                out += "input_player1_right_btn = \"h0right\""
+                out += "input_player1_analog_dpad_mode = \"1\""
+            }
+            else -> {
+                out += "input_player1_up_btn = \"h0up\""
+                out += "input_player1_down_btn = \"h0down\""
+                out += "input_player1_left_btn = \"h0left\""
+                out += "input_player1_right_btn = \"h0right\""
+            }
+        }
         out += "input_player1_l_x_plus_axis = \"+0\""
         out += "input_player1_l_x_minus_axis = \"-0\""
         out += "input_player1_l_y_plus_axis = \"+1\""
@@ -360,6 +380,49 @@ object GamepadSupport {
         out += "input_player1_r_y_plus_axis = \"+3\""
         out += "input_player1_r_y_minus_axis = \"-3\""
         return out.joinToString("\n")
+    }
+
+    fun summarizeOverrides(profile: AndroidInputProfile, layout: String): String {
+        if (!profile.overrideInGame) return "autoconfig"
+        val map = mutableMapOf<String, String>()
+        for (ln in buildRetroArchAndroidInputLines(profile, layout).lines()) {
+            val eq = ln.indexOf('=')
+            if (eq > 0) {
+                map[ln.substring(0, eq).trim()] = ln.substring(eq + 1).trim().trim('"')
+            }
+        }
+        fun trig(slot: String): String {
+            val b = map["input_player1_${slot}_btn"].orEmpty()
+            val a = map["input_player1_${slot}_axis"].orEmpty()
+            return listOfNotNull(
+                if (b.isNotBlank() && b != "nul") "btn:$b" else null,
+                if (a.isNotBlank() && a != "nul") "axis:$a" else null,
+            ).joinToString("+").ifBlank { "nul" }
+        }
+        return "l=${map["input_player1_l_btn"] ?: "nul"} r=${map["input_player1_r_btn"] ?: "nul"} l2=${trig("l2")} r2=${trig("r2")} dpad=${profile.dpadMode}"
+    }
+
+    fun buildInputProfilesDiagnostic(
+        connected: List<ConnectedController>,
+        profiles: Map<String, AndroidInputProfile>,
+        editingKey: String,
+        activeMode: String,
+        fallbackLayout: String,
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("connected_controllers=${connected.size}")
+        connected.forEach { sb.appendLine("controller=${describeController(it)}") }
+        sb.appendLine("active_input_profile=$editingKey")
+        sb.appendLine("input_profile_mode=${activeMode.ifBlank { "auto" }}")
+        for ((k, p) in profiles.toSortedMap()) {
+            val lay = resolvedLayout(p, connected, fallbackLayout)
+            val binds = p.navMap.entries.sortedBy { it.key }.joinToString(",") { (ak, kc) ->
+                val src = p.navSources[ak]?.substringBefore("(")?.ifBlank { "?" } ?: "default"
+                "$ak=$kc($src)"
+            }
+            sb.appendLine("profile[$k]: layout=${p.buttonLayout} dpad=${p.dpadMode} override=${p.overrideInGame} summary=(${summarizeOverrides(p, lay)}) binds=[$binds]")
+        }
+        return sb.toString().trimEnd()
     }
 
     fun serializeProfiles(profiles: Map<String, AndroidInputProfile>): String {
