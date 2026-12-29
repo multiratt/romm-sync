@@ -21,7 +21,9 @@ const (
 	KnulliAssetName  = "RomM-Sync-Knulli-aarch64.zip"
 	ArkOSAssetName   = "RomM-Sync-ArkOS-aarch64.zip"
 	MuOSAssetName    = "RomM-Sync-muOS-aarch64.muxapp"
-	NextUIAssetName  = "RomM-Sync-NextUI-aarch64.pak.zip"
+	NextUIAssetName   = "RomM-Sync-NextUI-aarch64.pak.zip"
+	AnbernicAssetName = "RomM-Sync-Anbernic-aarch64.zip"
+	OnionAssetName    = "RomM-Sync-Onion-armv7.zip"
 )
 
 // AssetNameForTarget returns the expected GitHub Release asset filename for a target platform key.
@@ -37,6 +39,10 @@ func AssetNameForTarget(target string) string {
 		return MuOSAssetName
 	case "nextui", "trimui":
 		return NextUIAssetName
+	case "anbernic", "stock":
+		return AnbernicAssetName
+	case "onion", "onionos", "allium", "minui", "spruce", "koriki":
+		return OnionAssetName
 	default:
 		return ROCKNIXAssetName
 	}

@@ -157,6 +157,12 @@ func TestAssetNameForTarget(t *testing.T) {
 		"muos":     MuOSAssetName,
 		"nextui":   NextUIAssetName,
 		"trimui":   NextUIAssetName,
+		"anbernic": AnbernicAssetName,
+		"onion":    OnionAssetName,
+		"allium":   OnionAssetName,
+		"minui":    OnionAssetName,
+		"spruce":   OnionAssetName,
+		"koriki":   OnionAssetName,
 		"unknown":  ROCKNIXAssetName,
 	}
 	for k, want := range cases {
@@ -197,5 +203,24 @@ func TestApplyZipUpdateNestedMuxapp(t *testing.T) {
 	cfg, _ := os.ReadFile(filepath.Join(appDir, "config.json"))
 	if string(cfg) != `{"keep":true}` {
 		t.Fatalf("config.json modified: %s", string(cfg))
+	}
+}
+
+func TestELF32ARMValidation(t *testing.T) {
+	arm32 := make([]byte, 32)
+	copy(arm32[:4], []byte{0x7f, 'E', 'L', 'F'})
+	arm32[4] = 1
+	arm32[5] = 1
+	arm32[18] = 0x28
+	arm32[19] = 0x00
+
+	if !isValidExecutableForArch(arm32, "arm") {
+		t.Fatalf("expected valid ELF32 ARM for GOARCH=arm")
+	}
+	if isValidExecutableForArch(arm32, "arm64") {
+		t.Fatalf("expected ELF32 ARM to be rejected on GOARCH=arm64")
+	}
+	if !isValidExecutableForArch(arm32, "amd64") {
+		t.Fatalf("expected ELF32 ARM to be accepted on host test arch amd64")
 	}
 }

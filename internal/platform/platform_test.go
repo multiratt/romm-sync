@@ -32,6 +32,12 @@ func TestDetectExplicitOverride(t *testing.T) {
 		{"muos", IDMuOS, "muos"},
 		{"nextui", IDNextUI, "nextui"},
 		{"trimui", IDNextUI, "nextui"},
+		{"onion", IDOnion, "onion"},
+		{"allium", IDAllium, "onion"},
+		{"minui", IDMinUI, "onion"},
+		{"spruce", IDSpruce, "onion"},
+		{"koriki", IDKoriki, "onion"},
+		{"anbernic", IDAnbernicStock, "anbernic"},
 	}
 	for _, tc := range cases {
 		p := DetectWith(Env{Getenv: mapEnv(map[string]string{"ROMM_PLATFORM": tc.envVal})})
@@ -83,6 +89,23 @@ func TestDetectOSReleaseAndSignatures(t *testing.T) {
 	})
 	if nx.ID != IDNextUI || nx.RomsDir != "/mnt/SDCARD/Roms" || nx.AssetKey != "nextui" || len(nx.JoypadDirs) == 0 {
 		t.Fatalf("unexpected NextUI profile: %+v", nx)
+	}
+
+	// Onion OS via signature + platform folder aliases
+	on := DetectWith(Env{
+		Stat: mapStat("/mnt/SDCARD/RetroArch/.retroarch"),
+	})
+	if on.ID != IDOnion || on.AssetKey != "onion" || on.PlatformAliases["psx"] != "PS" || on.GamelistSupport {
+		t.Fatalf("unexpected Onion profile: %+v", on)
+	}
+
+	// Anbernic Stock OS dual-SD detection
+	anb := DetectWith(Env{
+		AppDir: "/mnt/sdcard/Roms/APPS/RomM-Sync",
+		Stat:   mapStat("/mnt/mmc/anbernic", "/mnt/sdcard/Roms"),
+	})
+	if anb.ID != IDAnbernicStock || anb.RomsDir != "/mnt/sdcard/Roms" || anb.PlatformAliases["megadrive"] != "MD" {
+		t.Fatalf("unexpected Anbernic Stock profile: %+v", anb)
 	}
 
 	// Default fallback preserves ROCKNIX compatibility

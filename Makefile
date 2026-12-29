@@ -1,4 +1,4 @@
-.PHONY: test build-amd64 build-arm64 package package-rocknix package-knulli package-arkos package-muos package-nextui package-handhelds build-android-core build-android-apk build-all clean
+.PHONY: test build-amd64 build-arm64 build-armv7 package package-rocknix package-knulli package-arkos package-muos package-nextui package-anbernic package-onion package-handhelds build-android-core build-android-apk build-all clean
 
 BINARY_NAME := romm-rocknix
 DIST_DIR := dist
@@ -8,11 +8,15 @@ ZIP_KNULLI := $(DIST_DIR)/RomM-Sync-Knulli-aarch64.zip
 ZIP_ARKOS := $(DIST_DIR)/RomM-Sync-ArkOS-aarch64.zip
 MUXAPP_MUOS := $(DIST_DIR)/RomM-Sync-muOS-aarch64.muxapp
 PAK_NEXTUI := $(DIST_DIR)/RomM-Sync-NextUI-aarch64.pak.zip
+ZIP_ANBERNIC := $(DIST_DIR)/RomM-Sync-Anbernic-aarch64.zip
+ZIP_ONION := $(DIST_DIR)/RomM-Sync-Onion-armv7.zip
 MUOS_STAGE := $(DIST_DIR)/muos-stage
 MUOS_APP_DIR := $(MUOS_STAGE)/mnt/mmc/MUOS/application/RomM-Sync
 NEXTUI_STAGE := $(DIST_DIR)/nextui-stage
 NEXTUI_PAK_DIR := $(NEXTUI_STAGE)/RomM-Sync.pak
-APP_VERSION ?= 0.7.1
+ONION_STAGE := $(DIST_DIR)/onion-stage
+ONION_APP_DIR := $(ONION_STAGE)/RomM-Sync
+APP_VERSION ?= 0.7.2
 UPDATE_REPO ?=
 ANDROID_HOME ?= $(HOME)/Android/Sdk
 ANDROID_NDK_HOME ?= $(shell ls -d $(ANDROID_HOME)/ndk/* 2>/dev/null | sort -V | tail -n 1)
@@ -44,6 +48,11 @@ build-arm64:
 	cp packaging/rocknix/config.example.json $(PKG_STAGE)/config.example.json
 	cp README.md $(PKG_STAGE)/README.md
 
+build-armv7:
+	mkdir -p $(ONION_APP_DIR)/app
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="$(LDFLAGS)" -o $(ONION_APP_DIR)/app/$(BINARY_NAME) ./cmd/romm-rocknix
+	chmod +x $(ONION_APP_DIR)/app/$(BINARY_NAME)
+
 package-rocknix: build-arm64
 	cp packaging/rocknix/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
 	chmod +x $(DIST_DIR)/RomM-Sync.sh
@@ -61,6 +70,12 @@ package-arkos: build-arm64
 	chmod +x $(DIST_DIR)/RomM-Sync.sh
 	rm -f $(ZIP_ARKOS)
 	cd $(DIST_DIR) && zip -r RomM-Sync-ArkOS-aarch64.zip RomM-Sync.sh RomM-Sync
+
+package-anbernic: build-arm64
+	cp packaging/anbernic/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
+	chmod +x $(DIST_DIR)/RomM-Sync.sh
+	rm -f $(ZIP_ANBERNIC)
+	cd $(DIST_DIR) && zip -r RomM-Sync-Anbernic-aarch64.zip RomM-Sync.sh RomM-Sync
 
 package-muos: build-arm64
 	rm -rf $(MUOS_STAGE) $(MUXAPP_MUOS)
@@ -84,9 +99,18 @@ package-nextui: build-arm64
 	chmod +x $(NEXTUI_PAK_DIR)/$(BINARY_NAME) $(NEXTUI_PAK_DIR)/launch.sh
 	cd $(NEXTUI_STAGE) && zip -r ../RomM-Sync-NextUI-aarch64.pak.zip RomM-Sync.pak
 
+package-onion: build-armv7
+	rm -f $(ZIP_ONION)
+	cp packaging/onion/launch.sh $(ONION_APP_DIR)/launch.sh
+	cp packaging/onion/config.json $(ONION_APP_DIR)/config.json
+	cp packaging/rocknix/config.example.json $(ONION_APP_DIR)/app/config.example.json
+	cp README.md $(ONION_APP_DIR)/README.md
+	chmod +x $(ONION_APP_DIR)/launch.sh
+	cd $(ONION_STAGE) && zip -r ../RomM-Sync-Onion-armv7.zip RomM-Sync
+
 package: package-rocknix
 
-package-handhelds: package-rocknix package-knulli package-arkos package-muos package-nextui
+package-handhelds: package-rocknix package-knulli package-arkos package-muos package-nextui package-anbernic package-onion
 
 build-android-core:
 	mkdir -p android/app/libs

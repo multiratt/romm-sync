@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -17,6 +18,26 @@ func isELF64AArch64(data []byte) bool {
 	// ELF magic, 64-bit class (2), little-endian (1), e_machine EM_AARCH64 (183 = 0x00B7)
 	return data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F' &&
 		data[4] == 2 && data[5] == 1 && data[18] == 0xB7 && data[19] == 0x00
+}
+
+func isELF32ARM(data []byte) bool {
+	if len(data) < 20 {
+		return false
+	}
+	// ELF magic, 32-bit class (1), little-endian (1), e_machine EM_ARM (40 = 0x0028)
+	return data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F' &&
+		data[4] == 1 && data[5] == 1 && data[18] == 0x28 && data[19] == 0x00
+}
+
+func isValidExecutableForArch(data []byte, goarch string) bool {
+	switch goarch {
+	case "arm64":
+		return isELF64AArch64(data)
+	case "arm":
+		return isELF32ARM(data)
+	default:
+		return isELF64AArch64(data) || isELF32ARM(data)
+	}
 }
 
 // ApplyROCKNIXZip safely installs the updated handheld binary from a CFW .zip or .muxapp archive.
@@ -45,7 +66,7 @@ func ApplyZipUpdate(zipPath, appDir string) (string, error) {
 			continue
 		}
 		base := path.Base(clean)
-		if base == "romm-rocknix" && (clean == "romm-rocknix" || clean == "RomM-Sync/romm-rocknix" || clean == "RomM-Sync.pak/romm-rocknix" || strings.HasSuffix(clean, "/RomM-Sync/romm-rocknix") || strings.HasSuffix(clean, "/RomM-Sync.pak/romm-rocknix")) {
+		if base == "romm-rocknix" && (clean == "romm-rocknix" || clean == "RomM-Sync/romm-rocknix" || clean == "RomM-Sync/app/romm-rocknix" || clean == "RomM-Sync.pak/romm-rocknix" || strings.HasSuffix(clean, "/RomM-Sync/romm-rocknix") || strings.HasSuffix(clean, "/RomM-Sync/app/romm-rocknix") || strings.HasSuffix(clean, "/RomM-Sync.pak/romm-rocknix")) {
 			binFile = zf
 		} else if base == "RomM-Sync.sh" && (clean == "RomM-Sync.sh" || strings.HasSuffix(clean, "/RomM-Sync.sh")) {
 			shFile = zf
@@ -74,11 +95,11 @@ func ApplyZipUpdate(zipPath, appDir string) (string, error) {
 	}
 	var hdr [20]byte
 	hn, _ := io.ReadFull(rc, hdr[:])
-	if !isELF64AArch64(hdr[:hn]) {
+	if !isValidExecutableForArch(hdr[:hn], runtime.GOARCH) {
 		_ = out.Close()
 		_ = rc.Close()
 		_ = os.Remove(newBin)
-		return "", fmt.Errorf("update binary is not a valid ELF64 aarch64 executable")
+		return "", fmt.Errorf("update binary is not a valid Linux ARM executable for %s", runtime.GOARCH)
 	}
 	if _, err := out.Write(hdr[:hn]); err != nil {
 		_ = out.Close()

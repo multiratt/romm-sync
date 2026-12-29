@@ -150,3 +150,31 @@ func ResolvePlatformDir(slug, fsSlug string, overrides map[string]string) string
 func KeepArchive(platformDir string) bool {
 	return ArchiveKeepPlatforms[strings.ToLower(strings.TrimSpace(platformDir))]
 }
+
+// ResolvePlatformDirWithProfile resolves a platform folder name using explicit user overrides
+// first, then CFW profile aliases, then RomMToPlatformDir defaults.
+func ResolvePlatformDirWithProfile(slug, fsSlug string, userOverrides, profileAliases map[string]string) string {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	fs := strings.ToLower(strings.TrimSpace(fsSlug))
+	if userOverrides != nil {
+		if v := strings.TrimSpace(userOverrides[s]); v != "" {
+			return v
+		}
+		if fs != "" {
+			if v := strings.TrimSpace(userOverrides[fs]); v != "" {
+				return v
+			}
+		}
+	}
+	if profileAliases != nil {
+		if v := strings.TrimSpace(profileAliases[s]); v != "" {
+			return v
+		}
+		if fs != "" {
+			if v := strings.TrimSpace(profileAliases[fs]); v != "" {
+				return v
+			}
+		}
+	}
+	return ResolvePlatformDir(slug, fsSlug, nil)
+}

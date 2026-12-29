@@ -12,6 +12,8 @@ Offline-first [RomM](https://github.com/rommapp/romm) client and RetroArch launc
 | **ArkOS / dArkOS** (`aarch64`) | `RomM-Sync-ArkOS-aarch64.zip` | Preview (untested on hardware) | `/roms/ports/` or `/roms2/ports/` |
 | **muOS / MustardOS** (`aarch64`) | `RomM-Sync-muOS-aarch64.muxapp` | Preview (untested on hardware) | Copy to `ARCHIVE/` and install via Archive Manager |
 | **NextUI / TrimUI** (`aarch64`) | `RomM-Sync-NextUI-aarch64.pak.zip` | Preview (untested on hardware) | Extract `RomM-Sync.pak/` into `SD_ROOT/Tools/<platform>/` |
+| **Anbernic Stock OS** (`aarch64`) | `RomM-Sync-Anbernic-aarch64.zip` | Preview (untested on hardware) | Extract into `/mnt/mmc/Roms/APPS/` or `/mnt/sdcard/Roms/APPS/` |
+| **Onion / Allium / MinUI / spruce / Koriki** (`armv7`) | `RomM-Sync-Onion-armv7.zip` | Preview (untested on hardware) | Extract `RomM-Sync/` into `/mnt/SDCARD/App/` |
 
 > Preview CFW packages share the same Go core and auto-detect CFW paths, dual-SD storage roots, RetroArch binaries/configs, and GitHub Release update assets (`ROMM_PLATFORM` can override detection). Feedback and device testing PRs are welcome!
 
@@ -58,6 +60,16 @@ Offline-first [RomM](https://github.com/rommapp/romm) client and RetroArch launc
 2. Extract the `RomM-Sync.pak/` folder into `SD_ROOT/Tools/<platform>/` on your SD card.
 3. Launch **RomM-Sync** from the **Tools** menu.
 
+### Anbernic Stock OS (`aarch64` — Preview)
+1. Download `RomM-Sync-Anbernic-aarch64.zip`.
+2. Extract `RomM-Sync.sh` and `RomM-Sync/` into `/mnt/mmc/Roms/APPS/` (or `/mnt/sdcard/Roms/APPS/`).
+3. Launch **RomM-Sync** from **App Center / Apps**.
+
+### Onion OS / Allium / MinUI / spruce / Koriki (`armv7` — Preview)
+1. Download `RomM-Sync-Onion-armv7.zip`.
+2. Extract `RomM-Sync/` into `/mnt/SDCARD/App/` (contains `launch.sh` and `config.json`).
+3. Launch **RomM-Sync** from the **Apps** menu.
+
 ### Android (`arm64-v8a`)
 1. Install `romm-sync-android.apk` (`com.rommsync.app`, Android 8.0+).
 2. Install RetroArch (`com.retroarch.aarch64` recommended) and grant All Files Access when prompted.
@@ -77,7 +89,7 @@ UPDATE_REPO=owner/romm-sync make build-android-core build-android-apk
 ```
 
 Environment variables supported by `Makefile`:
-- `APP_VERSION` (default `0.7.1`)
+- `APP_VERSION` (default `0.7.2`)
 - `UPDATE_REPO` (`owner/repo` for GitHub Releases in-app updates)
 - `ANDROID_HOME` (default `$(HOME)/Android/Sdk`)
 - `ANDROID_NDK_HOME` (auto-detected under `$(ANDROID_HOME)/ndk/`)

@@ -11,8 +11,14 @@ const (
 	IDKnulli   = "knulli"
 	IDBatocera = "batocera"
 	IDArkOS    = "arkos"
-	IDMuOS     = "muos"
-	IDNextUI   = "nextui"
+	IDMuOS          = "muos"
+	IDNextUI        = "nextui"
+	IDOnion         = "onion"
+	IDAllium        = "allium"
+	IDMinUI         = "minui"
+	IDSpruce        = "spruce"
+	IDKoriki        = "koriki"
+	IDAnbernicStock = "anbernic"
 )
 
 // Profile describes host CFW paths, launcher behavior, and updater asset matching.
@@ -31,6 +37,7 @@ type Profile struct {
 	ESSystemsPaths  []string
 	JoypadDirs      []string
 	ControllerDB    string
+	PlatformAliases map[string]string
 	GamelistSupport bool
 }
 
@@ -85,6 +92,18 @@ func DetectWith(env Env) Profile {
 
 	// 1. Explicit override (also set by each CFW launcher script).
 	switch normalizeID(env.Getenv("ROMM_PLATFORM")) {
+	case IDOnion:
+		return onionFamilyProfile(IDOnion, "Onion OS")
+	case IDAllium:
+		return onionFamilyProfile(IDAllium, "Allium")
+	case IDMinUI:
+		return onionFamilyProfile(IDMinUI, "MinUI")
+	case IDSpruce:
+		return onionFamilyProfile(IDSpruce, "spruce")
+	case IDKoriki:
+		return onionFamilyProfile(IDKoriki, "Koriki")
+	case IDAnbernicStock:
+		return anbernicStockProfile(env)
 	case IDNextUI:
 		return nextUIProfile(env)
 	case IDMuOS:
@@ -101,6 +120,18 @@ func DetectWith(env Env) Profile {
 
 	// 2. /etc/os-release identification.
 	osRel := strings.ToLower(env.ReadFile("/etc/os-release"))
+	if strings.Contains(osRel, "onion") {
+		return onionFamilyProfile(IDOnion, "Onion OS")
+	}
+	if strings.Contains(osRel, "allium") {
+		return onionFamilyProfile(IDAllium, "Allium")
+	}
+	if strings.Contains(osRel, "spruce") {
+		return onionFamilyProfile(IDSpruce, "spruce")
+	}
+	if strings.Contains(osRel, "koriki") {
+		return onionFamilyProfile(IDKoriki, "Koriki")
+	}
 	if strings.Contains(osRel, "nextui") || strings.Contains(osRel, "trimui") {
 		return nextUIProfile(env)
 	}
@@ -121,6 +152,15 @@ func DetectWith(env Env) Profile {
 	}
 
 	// 3. Filesystem signatures.
+	if env.Stat("/mnt/SDCARD/.tmp_update/onion") || env.Stat("/mnt/SDCARD/RetroArch/.retroarch") {
+		return onionFamilyProfile(IDOnion, "Onion OS")
+	}
+	if env.Stat("/mnt/SDCARD/.allium") {
+		return onionFamilyProfile(IDAllium, "Allium")
+	}
+	if env.Stat("/mnt/mmc/anbernic") || (env.Stat("/mnt/mmc/Roms") && !env.Stat("/mnt/mmc/MUOS")) {
+		return anbernicStockProfile(env)
+	}
 	if env.Stat("/mnt/SDCARD/.system") || env.Stat("/usr/trimui") {
 		return nextUIProfile(env)
 	}
@@ -161,6 +201,18 @@ func normalizeID(raw string) string {
 		return IDMuOS
 	case "nextui", "trimui":
 		return IDNextUI
+	case "onion", "onionos":
+		return IDOnion
+	case "allium":
+		return IDAllium
+	case "minui":
+		return IDMinUI
+	case "spruce", "sprigui", "twigui":
+		return IDSpruce
+	case "koriki":
+		return IDKoriki
+	case "anbernic", "stock":
+		return IDAnbernicStock
 	default:
 		return ""
 	}
@@ -290,6 +342,80 @@ func nextUIProfile(_ Env) Profile {
 		ESSystemsPaths:  nil,
 		JoypadDirs:      []string{"/mnt/SDCARD/.config/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/mnt/SDCARD/Tools/gamecontrollerdb.txt",
+		GamelistSupport: false,
+	}
+}
+
+func onionFamilyProfile(id, displayName string) Profile {
+	return Profile{
+		ID:             id,
+		DisplayName:    displayName,
+		AssetKey:       "onion",
+		RomsDir:        "/mnt/SDCARD/Roms",
+		SaveStatesDir:  "/mnt/SDCARD/Saves/CurrentProfile/states",
+		BIOSDir:        "/mnt/SDCARD/BIOS",
+		LauncherPath:   "",
+		RetroArchBin:   "/mnt/SDCARD/RetroArch/retroarch",
+		RetroArch32Bin: "/mnt/SDCARD/RetroArch/retroarch",
+		RetroArchCfg:   "/mnt/SDCARD/RetroArch/.retroarch/retroarch.cfg",
+		CoresDirs:      []string{"/mnt/SDCARD/RetroArch/.retroarch/cores"},
+		ESSystemsPaths: nil,
+		JoypadDirs:     []string{"/mnt/SDCARD/RetroArch/.retroarch/autoconfig", "/tmp/joypads"},
+		ControllerDB:   "/mnt/SDCARD/RetroArch/.retroarch/gamecontrollerdb.txt",
+		PlatformAliases: map[string]string{
+			"gb":        "GB",
+			"gbc":       "GBC",
+			"gba":       "GBA",
+			"nes":       "FC",
+			"snes":      "SFC",
+			"megadrive": "MD",
+			"genesis":   "MD",
+			"psx":       "PS",
+			"gamegear":  "GG",
+			"pce":       "PCE",
+			"ngp":       "NGP",
+			"ngpc":      "NGPC",
+			"sms":       "MS",
+		},
+		GamelistSupport: false,
+	}
+}
+
+func anbernicStockProfile(env Env) Profile {
+	sdRoot := "/mnt/mmc"
+	appSlash := filepath.ToSlash(env.AppDir)
+	if strings.HasPrefix(appSlash, "/mnt/sdcard/") || (env.Stat("/mnt/sdcard/Roms") && !strings.HasPrefix(appSlash, "/mnt/mmc/")) {
+		sdRoot = "/mnt/sdcard"
+	}
+	return Profile{
+		ID:             IDAnbernicStock,
+		DisplayName:    "Anbernic Stock OS",
+		AssetKey:       "anbernic",
+		RomsDir:        filepath.Join(sdRoot, "Roms"),
+		SaveStatesDir:  filepath.Join(sdRoot, "saves_RA", "states"),
+		BIOSDir:        filepath.Join(sdRoot, "Roms", "BIOS"),
+		LauncherPath:   "",
+		RetroArchBin:   "/usr/bin/retroarch",
+		RetroArch32Bin: "/usr/bin/retroarch32",
+		RetroArchCfg:   "/.config/retroarch/retroarch.cfg",
+		CoresDirs:      []string{"/.config/retroarch/cores", "/usr/lib/libretro"},
+		ESSystemsPaths: nil,
+		JoypadDirs:     []string{"/.config/retroarch/autoconfig", "/tmp/joypads"},
+		ControllerDB:   "/mnt/mmc/Roms/APPS/gamecontrollerdb.txt",
+		PlatformAliases: map[string]string{
+			"gb":        "GB",
+			"gbc":       "GBC",
+			"gba":       "GBA",
+			"nes":       "FC",
+			"snes":      "SFC",
+			"megadrive": "MD",
+			"genesis":   "MD",
+			"psx":       "PS",
+			"n64":       "N64",
+			"psp":       "PSP",
+			"nds":       "NDS",
+			"dreamcast": "DC",
+		},
 		GamelistSupport: false,
 	}
 }

@@ -167,6 +167,7 @@ func NewApp(cfg *config.Config, st *store.Store, client *romm.Client, mgr *synce
 	dl := downloader.New(client, st, downloader.Options{
 		ExtractArchives: cfg.ExtractArchives,
 		Paths:           mgr.Paths(),
+		SkipGamelist:    !platform.Detect().GamelistSupport,
 	})
 	a := &App{
 		cfg:            cfg,
