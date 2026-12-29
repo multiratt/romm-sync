@@ -2,6 +2,9 @@ package com.rommsync.app.ui.screens
 
 import android.net.Uri
 import com.rommsync.app.data.ReleaseInfoDTO
+import com.rommsync.app.platform.AndroidInputProfile
+import com.rommsync.app.platform.ConnectedController
+import com.rommsync.app.platform.GamepadSupport
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.rememberCoroutineScope
@@ -147,6 +150,22 @@ fun SettingsScreen(
     onClearSkippedUpdate: () -> Unit,
     onExportLogs: (mode: String) -> Unit,
     onClearLogs: () -> Unit,
+    connectedControllers: List<ConnectedController> = emptyList(),
+    inputProfiles: Map<String, AndroidInputProfile> = emptyMap(),
+    editingInputProfileKey: String = GamepadSupport.DEFAULT_PROFILE_KEY,
+    activeInputProfileMode: String = "",
+    capturingInputAction: String? = null,
+    testingControllerInput: Boolean = false,
+    lastTestedInputText: String = "",
+    onRefreshControllers: () -> Unit = {},
+    onSelectInputProfile: (String) -> Unit = {},
+    onToggleInputProfileLock: () -> Unit = {},
+    onUpdateInputProfile: ((AndroidInputProfile) -> AndroidInputProfile) -> Unit = {},
+    onResetInputProfile: () -> Unit = {},
+    onStartNavCapture: (String) -> Unit = {},
+    onCancelNavCapture: () -> Unit = {},
+    onClearNavBinding: (String) -> Unit = {},
+    onSetTestingControllerInput: (Boolean) -> Unit = {},
     onLogout: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -517,6 +536,51 @@ fun SettingsScreen(
                 TextButton(onClick = onDismissZipImport) {
                     Text("Cancel", color = RommColors.TextMuted)
                 }
+            },
+        )
+    }
+
+    if (capturingInputAction != null) {
+        val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == capturingInputAction }?.label ?: capturingInputAction
+        AlertDialog(
+            onDismissRequest = onCancelNavCapture,
+            containerColor = RommColors.Surface,
+            title = { Text("Bind $label", color = RommColors.TextPrimary) },
+            text = {
+                Text(
+                    "Press the controller button you want to assign.\nButtons already in use must be cleared first.\nPress Back to cancel.",
+                    color = RommColors.TextMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onCancelNavCapture) { Text("Cancel", color = RommColors.Primary) }
+            },
+        )
+    }
+
+    if (testingControllerInput) {
+        AlertDialog(
+            onDismissRequest = { onSetTestingControllerInput(false) },
+            containerColor = RommColors.Surface,
+            title = { Text("Test Controller Input", color = RommColors.TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        lastTestedInputText.ifBlank { "Press any controller button..." },
+                        color = RommColors.Primary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "Tap Close when finished.",
+                        color = RommColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { onSetTestingControllerInput(false) }) { Text("Close") }
             },
         )
     }
@@ -1102,6 +1166,14 @@ fun SettingsScreen(
                     }
                 }
                 3 -> {
+                    val activeProf = inputProfiles[editingInputProfileKey]
+                        ?: AndroidInputProfile(buttonLayout = config.buttonLayout.ifBlank { "auto" })
+                    val resolvedLayout = GamepadSupport.resolvedLayout(activeProf, connectedControllers, config.buttonLayout)
+                    val profileChoices = buildList {
+                        add(GamepadSupport.DEFAULT_PROFILE_KEY)
+                        connectedControllers.forEach { if (!contains(it.name)) add(it.name) }
+                        inputProfiles.keys.forEach { if (!contains(it)) add(it) }
+                    }
                     item {
                         ChoiceRow(
                             title = "Home Layout",
@@ -1113,9 +1185,12 @@ fun SettingsScreen(
                     item {
                         ChoiceRow(
                             title = "Gamepad Button Layout",
-                            current = config.buttonLayout,
+                            current = activeProf.buttonLayout,
                             options = listOf("auto" to "Auto", "xbox" to "Xbox (A)", "nintendo" to "Nintendo (B)"),
-                            onSelect = { onUpdateConfig(ConfigPatchDTO(buttonLayout = it)) },
+                            onSelect = { chosen ->
+                                onUpdateConfig(ConfigPatchDTO(buttonLayout = chosen))
+                                onUpdateInputProfile { it.copy(buttonLayout = chosen) }
+                            },
                         )
                     }
                     item {
@@ -1126,6 +1201,152 @@ fun SettingsScreen(
                     item {
                         SwitchRow("Show Battery in Header", "Display battery level on top bar", config.showHeaderBattery) {
                             onUpdateConfig(ConfigPatchDTO(showHeaderBattery = it))
+                        }
+                    }
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("Connected Controllers", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    OutlinedButton(onClick = onRefreshControllers, modifier = Modifier.heightIn(min = 34.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                        Text("Refresh", fontSize = 12.sp)
+                                    }
+                                }
+                                if (connectedControllers.isEmpty()) {
+                                    Text("No gamepad detected. Connect via Bluetooth or USB and tap Refresh.", color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    connectedControllers.forEach { pad ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(RommColors.Background)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(pad.name, color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                if (pad.vidPidHex.isNotBlank()) {
+                                                    Text("VID:PID ${pad.vidPidHex}", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            SyncBadgePill(if (pad.isExternal) "EXTERNAL" else "BUILT-IN")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("Controller Profile", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    SyncBadgePill(if (activeInputProfileMode.isBlank()) "AUTO-MATCH" else "LOCKED")
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    profileChoices.forEach { key ->
+                                        val selected = key == editingInputProfileKey
+                                        if (selected) {
+                                            Button(onClick = { onSelectInputProfile(key) }, modifier = Modifier.heightIn(min = 34.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                                Text(key, fontSize = 12.sp)
+                                            }
+                                        } else {
+                                            OutlinedButton(onClick = { onSelectInputProfile(key) }, modifier = Modifier.heightIn(min = 34.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                                Text(key, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                SwitchRow(
+                                    "Override In-Game Controls",
+                                    "Keep OFF to let RetroArch autoconfig handle games cleanly",
+                                    activeProf.overrideInGame,
+                                ) { checked ->
+                                    onUpdateInputProfile { it.copy(overrideInGame = checked) }
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = onToggleInputProfileLock, modifier = Modifier.heightIn(min = 36.dp)) {
+                                        Text(if (activeInputProfileMode.isBlank()) "Lock Profile" else "Use Auto-Match", fontSize = 12.sp)
+                                    }
+                                    Button(onClick = { onSetTestingControllerInput(true) }, modifier = Modifier.heightIn(min = 36.dp)) {
+                                        Text("Test Input", fontSize = 12.sp)
+                                    }
+                                    OutlinedButton(onClick = onResetInputProfile, modifier = Modifier.heightIn(min = 36.dp)) {
+                                        Text("Reset", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("UI Navigation Map ($editingInputProfileKey)", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Controls RomM-Sync menus only. Clear a button before assigning it to another action.",
+                                    color = RommColors.TextMuted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                GamepadSupport.navActionSpecs.forEach { spec ->
+                                    val bound = activeProf.navMap[spec.key]
+                                    val effCode = GamepadSupport.effectiveKeyCodeForAction(activeProf, spec.key, resolvedLayout)
+                                    val statusText = when {
+                                        bound == GamepadSupport.CLEARED_KEYCODE -> "Cleared"
+                                        bound != null -> GamepadSupport.keyCodeLabel(bound)
+                                        else -> "${GamepadSupport.keyCodeLabel(effCode)} (Auto)"
+                                    }
+                                    val statusColor = when {
+                                        bound == GamepadSupport.CLEARED_KEYCODE -> RommColors.BadgeLocal
+                                        bound != null -> RommColors.Primary
+                                        else -> RommColors.TextMuted
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(RommColors.Background)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(spec.label, color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                            Text(statusText, color = statusColor, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = { onStartNavCapture(spec.key) },
+                                                modifier = Modifier.heightIn(min = 32.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            ) { Text("Bind", fontSize = 11.sp) }
+                                            OutlinedButton(
+                                                onClick = { onClearNavBinding(spec.key) },
+                                                modifier = Modifier.heightIn(min = 32.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            ) { Text("Clear", fontSize = 11.sp) }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

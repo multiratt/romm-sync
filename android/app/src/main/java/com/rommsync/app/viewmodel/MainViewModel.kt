@@ -49,6 +49,9 @@ import com.rommsync.app.data.StateEntryDTO
 import com.rommsync.app.data.SyncConflictDTO
 import com.rommsync.app.data.ZipImportPreviewDTO
 import com.rommsync.app.platform.GameSessionSyncService
+import com.rommsync.app.platform.AndroidInputProfile
+import com.rommsync.app.platform.ConnectedController
+import com.rommsync.app.platform.GamepadSupport
 import com.rommsync.app.platform.RetroArchInstall
 import com.rommsync.app.platform.RetroArchLauncher
 import com.rommsync.app.platform.StoragePermissionHelper
@@ -136,6 +139,13 @@ data class AppUiState(
     val updateDownloadDetail: String = "",
     val downloadedApkPath: String? = null,
     val needsInstallPermission: Boolean = false,
+    val connectedControllers: List<ConnectedController> = emptyList(),
+    val inputProfiles: Map<String, AndroidInputProfile> = emptyMap(),
+    val editingInputProfileKey: String = GamepadSupport.DEFAULT_PROFILE_KEY,
+    val activeInputProfileMode: String = "",
+    val capturingInputAction: String? = null,
+    val testingControllerInput: Boolean = false,
+    val lastTestedInputText: String = "",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -220,6 +230,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val manageCfg = prefs.getBoolean("manage_ra_config_v6", false)
         val forceCleanExit = prefs.getBoolean("ra_quit_on_leave", true)
         val menuScale = prefs.getString("ra_menu_scale_v2", "").orEmpty()
+        val savedProfiles = GamepadSupport.deserializeProfiles(prefs.getString("input_profiles_json", null))
+        val savedActiveMode = prefs.getString("active_input_profile_mode", "").orEmpty()
+        val connectedPads = runCatching { GamepadSupport.detectConnectedControllers() }.getOrDefault(emptyList())
+        val initialProfileKey = GamepadSupport.effectiveProfileKey(savedActiveMode, savedProfiles, connectedPads)
 
         viewModelScope.launch {
             runCatching {
@@ -240,6 +254,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         manageRetroArchConfig = manageCfg,
                         forceCleanRetroArchExit = forceCleanExit,
                         raMenuScale = menuScale,
+                        connectedControllers = connectedPads,
+                        inputProfiles = savedProfiles,
+                        editingInputProfileKey = initialProfileKey,
+                        activeInputProfileMode = savedActiveMode,
                     )
                 }
                 if (cfg.isConfigured) {
@@ -867,6 +885,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(snackbarMessage = "Save failed: ${err.message}") }
             }
         }
+    }
+
+    // Controller & Input Profiles
+    fun refreshControllers() {
+        val pads = runCatching { GamepadSupport.detectConnectedControllers() }.getOrDefault(emptyList())
+        _state.update { cur ->
+            val nextKey = if (cur.activeInputProfileMode.isNotBlank()) {
+                cur.editingInputProfileKey
+            } else {
+                GamepadSupport.effectiveProfileKey(cur.activeInputProfileMode, cur.inputProfiles, pads)
+            }
+            cur.copy(
+                connectedControllers = pads,
+                editingInputProfileKey = nextKey,
+            )
+        }
+    }
+
+    private fun saveInputProfilesLocked(profiles: Map<String, AndroidInputProfile>, activeMode: String) {
+        prefs.edit()
+            .putString("input_profiles_json", GamepadSupport.serializeProfiles(profiles))
+            .putString("active_input_profile_mode", activeMode)
+            .apply()
+    }
+
+    fun selectEditingInputProfile(key: String) {
+        val clean = key.trim().ifEmpty { GamepadSupport.DEFAULT_PROFILE_KEY }
+        _state.update { cur ->
+            val profiles = if (cur.inputProfiles.containsKey(clean)) {
+                cur.inputProfiles
+            } else {
+                cur.inputProfiles + (clean to AndroidInputProfile(buttonLayout = cur.config.buttonLayout.ifBlank { "auto" }))
+            }
+            saveInputProfilesLocked(profiles, cur.activeInputProfileMode)
+            cur.copy(
+                inputProfiles = profiles,
+                editingInputProfileKey = clean,
+            )
+        }
+    }
+
+    fun toggleInputProfileLock() {
+        _state.update { cur ->
+            val nextMode = if (cur.activeInputProfileMode.isBlank()) cur.editingInputProfileKey else ""
+            saveInputProfilesLocked(cur.inputProfiles, nextMode)
+            cur.copy(
+                activeInputProfileMode = nextMode,
+                snackbarMessage = if (nextMode.isBlank()) "Profile mode: Auto-Match" else "Locked to: $nextMode",
+            )
+        }
+    }
+
+    fun updateEditingInputProfile(updater: (AndroidInputProfile) -> AndroidInputProfile) {
+        _state.update { cur ->
+            val key = cur.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+            val existing = cur.inputProfiles[key] ?: AndroidInputProfile(buttonLayout = cur.config.buttonLayout.ifBlank { "auto" })
+            val updated = updater(existing)
+            val nextMap = cur.inputProfiles + (key to updated)
+            saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
+            cur.copy(inputProfiles = nextMap)
+        }
+    }
+
+    fun resetEditingInputProfile() {
+        _state.update { cur ->
+            val key = cur.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+            val nextMap = cur.inputProfiles + (key to AndroidInputProfile())
+            saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
+            cur.copy(
+                inputProfiles = nextMap,
+                snackbarMessage = "Profile '$key' reset to defaults",
+            )
+        }
+    }
+
+    fun clearNavBinding(actionKey: String) {
+        updateEditingInputProfile { prof ->
+            prof.copy(navMap = prof.navMap + (actionKey to GamepadSupport.CLEARED_KEYCODE))
+        }
+        val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
+        _state.update { it.copy(snackbarMessage = "$label cleared") }
+    }
+
+    fun startNavCapture(actionKey: String) {
+        _state.update { it.copy(capturingInputAction = actionKey, testingControllerInput = false) }
+    }
+
+    fun cancelNavCapture() {
+        _state.update { it.copy(capturingInputAction = null) }
+    }
+
+    fun setTestingControllerInput(active: Boolean) {
+        _state.update {
+            it.copy(
+                testingControllerInput = active,
+                capturingInputAction = if (active) null else it.capturingInputAction,
+                lastTestedInputText = if (active) "Press any controller button..." else "",
+            )
+        }
+    }
+
+    fun handleCapturedKeyEvent(keyCode: Int, deviceName: String): Boolean {
+        val cur = _state.value
+        val devSuffix = if (deviceName.isNotBlank()) " · $deviceName" else ""
+        if (cur.testingControllerInput) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && cur.lastTestedInputText.contains("Back")) {
+                setTestingControllerInput(false)
+                return true
+            }
+            _state.update {
+                it.copy(lastTestedInputText = "${GamepadSupport.keyCodeLabel(keyCode)} (code $keyCode)$devSuffix")
+            }
+            return true
+        }
+        val actionKey = cur.capturingInputAction ?: return false
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK || keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            _state.update { it.copy(capturingInputAction = null, snackbarMessage = "Bind cancelled") }
+            return true
+        }
+        val profKey = cur.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+        val prof = cur.inputProfiles[profKey] ?: AndroidInputProfile(buttonLayout = cur.config.buttonLayout.ifBlank { "auto" })
+        val layout = GamepadSupport.resolvedLayout(prof, cur.connectedControllers, cur.config.buttonLayout)
+        val conflict = GamepadSupport.findNavConflict(prof, actionKey, keyCode, layout)
+        if (conflict != null) {
+            val conflictLabel = GamepadSupport.navActionSpecs.firstOrNull { it.key == conflict }?.label ?: conflict
+            _state.update {
+                it.copy(
+                    capturingInputAction = null,
+                    snackbarMessage = "${GamepadSupport.keyCodeLabel(keyCode)} is used by $conflictLabel (clear it first)",
+                )
+            }
+            return true
+        }
+        val nextProf = prof.copy(navMap = prof.navMap + (actionKey to keyCode))
+        val nextMap = cur.inputProfiles + (profKey to nextProf)
+        saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
+        val actionLabel = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
+        _state.update {
+            it.copy(
+                inputProfiles = nextMap,
+                capturingInputAction = null,
+                snackbarMessage = "Bound $actionLabel → ${GamepadSupport.keyCodeLabel(keyCode)}",
+            )
+        }
+        return true
     }
 
     fun selectRetroArchPackage(pkg: String) {
