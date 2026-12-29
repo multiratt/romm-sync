@@ -1117,6 +1117,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(raConfigEditorText = text) }
     }
 
+    fun applyRecommendedSaveConfig() {
+        val pkg = _state.value.selectedRetroArchPkg.ifBlank { "com.retroarch.aarch64" }
+        viewModelScope.launch {
+            runCatching { RommCoreRepository.applyRecommendedSaveConfig(pkg) }
+                .onSuccess { summary ->
+                    setManageRetroArchConfig(true)
+                    refreshRetroArchConfigFiles()
+                    _state.update { it.copy(snackbarMessage = summary) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(snackbarMessage = "Apply config failed: ${err.message}") }
+                }
+        }
+    }
+
     fun saveCurrentRetroArchConfig() {
         val path = _state.value.selectedRaConfigPath
         val content = _state.value.raConfigEditorText
@@ -1488,18 +1503,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { RommCoreRepository.checkForUpdate(BuildConfig.VERSION_NAME) }
                 .onSuccess { info ->
                     val shouldPopup = info.hasUpdate && (manual || !info.skipped)
-                    val msg = when {
-                        info.hasUpdate && info.skipped && !manual -> ""
+                    val statusText = when {
                         info.hasUpdate -> "Update available: v${info.latestVersion}"
-                        else -> "You are up to date (v${info.currentVersion})"
+                        else -> ""
+                    }
+                    val snackMsg = when {
+                        info.hasUpdate && info.skipped && !manual -> null
+                        info.hasUpdate -> "Update available: v${info.latestVersion}"
+                        manual -> "Already on latest version"
+                        else -> null
                     }
                     _state.update {
                         it.copy(
                             latestRelease = info,
                             showUpdatePopup = if (manual) it.showUpdatePopup || info.hasUpdate else shouldPopup,
                             updateCheckBusy = false,
-                            updateStatusText = msg.ifBlank { it.updateStatusText },
-                            snackbarMessage = if (manual) msg else it.snackbarMessage,
+                            updateStatusText = statusText,
+                            snackbarMessage = snackMsg ?: it.snackbarMessage,
                         )
                     }
                 }

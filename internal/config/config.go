@@ -237,9 +237,8 @@ func (c *Config) normalize() {
 	if c.BackupKeepCount < 0 {
 		c.BackupKeepCount = 0
 	}
-	if c.LogMaxSizeKB < 64 {
-		c.LogMaxSizeKB = DefaultLogMaxSizeKB
-	}
+	// Log max size is fixed to 2 MB (DefaultLogMaxSizeKB).
+	c.LogMaxSizeKB = DefaultLogMaxSizeKB
 	if c.LogLevel != "verbose" {
 		c.LogLevel = DefaultLogLevel
 	}

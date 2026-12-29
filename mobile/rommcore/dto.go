@@ -64,7 +64,6 @@ type ConfigPatchDTO struct {
 	LogLevel            *string `json:"log_level,omitempty"`
 	AutoCheckUpdates    *bool   `json:"auto_check_updates,omitempty"`
 	SkippedUpdateVer    *string `json:"skipped_update_version,omitempty"`
-	UpdateRepo          *string `json:"update_repo,omitempty"`
 }
 
 type OnlineStatusDTO struct {

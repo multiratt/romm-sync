@@ -283,7 +283,7 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	// Tab 3: Account & Logs
 	app.handleSettings(ActionR1)
 	accItems := app.settingsItems()
-	if app.settings.tab != 3 || accItems[6].id != "view_logs" {
+	if app.settings.tab != 3 || accItems[5].id != "view_logs" {
 		t.Fatalf("unexpected Account & Logs tab: tab=%d items=%+v", app.settings.tab, accItems)
 	}
 	app.render()

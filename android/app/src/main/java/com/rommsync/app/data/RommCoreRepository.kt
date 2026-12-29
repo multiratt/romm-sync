@@ -389,6 +389,10 @@ object RommCoreRepository {
         json.decodeFromString(eng().exportRetroArchConfigZipJSON(outZipPath, mode))
     }
 
+    suspend fun applyRecommendedSaveConfig(retroarchPkg: String): String = withContext(Dispatchers.IO) {
+        eng().applyRecommendedSaveConfig(retroarchPkg)
+    }
+
     suspend fun checkForUpdate(currentVersion: String): ReleaseInfoDTO = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().checkForUpdateJSON(currentVersion))
     }

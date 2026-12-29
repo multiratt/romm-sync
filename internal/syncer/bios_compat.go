@@ -183,11 +183,11 @@ func FormatDeviceLabel(name, platform, client string) string {
 		if idx := strings.Index(strings.ToLower(n), " on "); idx > 0 {
 			browser := strings.TrimSpace(n[:idx])
 			if browser != "" {
-				return truncateLabel("Web ("+browser+")", 18)
+				return "Web (" + browser + ")"
 			}
 		}
 		if n != "" && !strings.EqualFold(n, "web") {
-			return truncateLabel("Web ("+n+")", 18)
+			return "Web (" + n + ")"
 		}
 		return "Web"
 	}
@@ -204,7 +204,7 @@ func FormatDeviceLabel(name, platform, client string) string {
 	if n == "" {
 		return ""
 	}
-	return truncateLabel(n, 36)
+	return n
 }
 
 func truncateLabel(s string, maxLen int) string {

@@ -61,7 +61,6 @@ data class ConfigPatchDTO(
     @SerialName("log_level") val logLevel: String? = null,
     @SerialName("auto_check_updates") val autoCheckUpdates: Boolean? = null,
     @SerialName("skipped_update_version") val skippedUpdateVer: String? = null,
-    @SerialName("update_repo") val updateRepo: String? = null,
 )
 
 @Serializable

@@ -57,8 +57,8 @@ import java.util.Date
 import java.util.Locale
 
 fun badgeColor(label: String): Color = when (label.uppercase()) {
-    "SYNC", "SYNCED", "MATCH", "IN RETROARCH", "READY" -> RommColors.BadgeSync
-    "SERVER", "SERVER ONLY", "SERVER NEWER", "DOWNLOADED", "CLOUD" -> RommColors.BadgeServer
+    "SYNC", "SYNCED", "MATCH", "IN RETROARCH", "READY", "UP TO DATE" -> RommColors.BadgeSync
+    "SERVER", "SERVER ONLY", "SERVER NEWER", "DOWNLOADED", "CLOUD", "UPDATE" -> RommColors.BadgeServer
     "LOCAL", "LOCAL ONLY", "LOCAL NEWER", "VER DIFF" -> RommColors.BadgeLocal
     "QUEUE", "QUEUED" -> RommColors.BadgeQueue
     "CONFLICT", "MISSING", "BIOS DIFF", "CORE MISSING" -> RommColors.BadgeConflict
@@ -227,7 +227,12 @@ fun compactDeviceName(name: String): String {
     )
     for (p in prefixes) {
         if (out.startsWith(p, ignoreCase = true) && out.length > p.length) {
-            out = out.substring(p.length).trim()
+            val rest = out.substring(p.length).trim()
+            // Keep full label when server stored a pre-truncated prefix like "Samsung Galaxy S2…".
+            if ((rest.endsWith("…") || rest.endsWith("...")) && rest.length <= 5) {
+                break
+            }
+            out = rest
             break
         }
     }

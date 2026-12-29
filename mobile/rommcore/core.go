@@ -322,9 +322,6 @@ func (e *Engine) UpdateConfigJSON(patchJSON string) (string, error) {
 	if p.SkippedUpdateVer != nil {
 		e.cfg.SkippedUpdateVersion = strings.TrimSpace(*p.SkippedUpdateVer)
 	}
-	if p.UpdateRepo != nil {
-		e.cfg.UpdateRepo = strings.TrimSpace(*p.UpdateRepo)
-	}
 	err := e.cfg.Save()
 	e.rebuildClientsLocked()
 	e.mu.Unlock()
@@ -1747,5 +1744,15 @@ func (e *Engine) DownloadUpdate(releaseJSON, destPath string, listener ProgressL
 			msg := fmt.Sprintf("Downloading %s...", info.AssetName)
 			listener.OnProgress("update", done, total, msg)
 		}
+	})
+}
+
+
+func (e *Engine) ApplyRecommendedSaveConfig(retroarchPkg string) (string, error) {
+	e.mu.Lock()
+	menuScale := e.raMenuScale
+	e.mu.Unlock()
+	return syncer.ApplyRecommendedSaveConfig(e.resolvedStorageRoot(), "/storage/emulated/0/RetroArch", retroarchPkg, syncer.AndroidRetroArchOptions{
+		MenuScale: menuScale,
 	})
 }

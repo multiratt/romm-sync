@@ -1084,3 +1084,118 @@ func mergeMissingOverridesBeforeInclude(cfgText string, userOverrides []string) 
 	}
 	return out
 }
+
+// ApplyRecommendedSaveConfig merges recommended save/state/BIOS settings into user-overrides.cfg
+// (preserving unrelated user edits such as fastforward_ratio), updates retroarch-session.cfg
+// immediately, and updates <raRoot>/retroarch.cfg if present.
+func ApplyRecommendedSaveConfig(storageRoot, raRoot, retroarchPkg string, opts AndroidRetroArchOptions) (string, error) {
+	storageRoot = filepath.Clean(strings.TrimSpace(storageRoot))
+	if storageRoot == "" || storageRoot == "." {
+		return "", fmt.Errorf("storage root is empty")
+	}
+	raRoot = normalizeRARoot(raRoot)
+	biosDir := filepath.Join(storageRoot, "bios")
+	defaultSave := filepath.Join(storageRoot, "roms")
+	defaultState := filepath.Join(storageRoot, "savestates")
+
+	recKeys := []struct{ k, v string }{
+		{"savefiles_in_content_dir", "true"},
+		{"sort_savefiles_enable", "false"},
+		{"sort_savefiles_by_content_enable", "false"},
+		{"savestates_in_content_dir", "false"},
+		{"sort_savestates_enable", "false"},
+		{"sort_savestates_by_content_enable", "false"},
+		{"savestate_thumbnail_enable", "true"},
+		{"savestate_file_compression", "false"},
+		{"savestate_auto_save", "false"},
+		{"autosave_interval", "5"},
+		{"system_directory", biosDir},
+	}
+
+	mergeKeysIntoText := func(existing string) string {
+		recMap := make(map[string]string, len(recKeys))
+		for _, kv := range recKeys {
+			recMap[strings.ToLower(kv.k)] = kv.v
+		}
+		seen := make(map[string]bool, len(recKeys))
+		lines := strings.Split(strings.ReplaceAll(existing, "\r\n", "\n"), "\n")
+		out := make([]string, 0, len(lines)+len(recKeys)+2)
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+				if eq := strings.IndexByte(trimmed, '='); eq > 0 {
+					key := strings.TrimSpace(trimmed[:eq])
+					low := strings.ToLower(key)
+					if val, ok := recMap[low]; ok {
+						if !seen[low] {
+							out = append(out, fmt.Sprintf(`%s = "%s"`, key, val))
+							seen[low] = true
+						}
+						continue
+					}
+				}
+			}
+			out = append(out, line)
+		}
+		for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+			out = out[:len(out)-1]
+		}
+		for _, kv := range recKeys {
+			if !seen[strings.ToLower(kv.k)] {
+				out = append(out, fmt.Sprintf(`%s = "%s"`, kv.k, kv.v))
+			}
+		}
+		out = append(out, "")
+		return strings.Join(out, "\n")
+	}
+
+	uoPath := UserOverridesConfigPath(storageRoot)
+	uoExisting, _ := ReadRetroArchConfigFile(storageRoot, raRoot, uoPath)
+	uoMerged := mergeKeysIntoText(uoExisting)
+	if err := SaveRetroArchConfigFile(storageRoot, raRoot, uoPath, uoMerged); err != nil {
+		return "", fmt.Errorf("save user-overrides.cfg: %w", err)
+	}
+
+	// Also update session config right away (keeping any other user lines in retroarch-session.cfg).
+	sessPath := SessionConfigPath(storageRoot)
+	if err := os.MkdirAll(filepath.Dir(sessPath), 0o755); err != nil {
+		return "", err
+	}
+	if err := WriteManagedAndroidRetroArchConfigWithOpts(sessPath, defaultSave, defaultState, biosDir, retroarchPkg, false, opts); err != nil {
+		return "", fmt.Errorf("update retroarch-session.cfg: %w", err)
+	}
+	if sessExisting, err := os.ReadFile(sessPath); err == nil {
+		sessMerged := mergeKeysIntoText(string(sessExisting))
+		// Preserve #include at the very end when rewriting.
+		raw := strings.Split(strings.ReplaceAll(sessMerged, "\r\n", "\n"), "\n")
+		var body, inc []string
+		for _, l := range raw {
+			if strings.HasPrefix(strings.TrimSpace(l), "#include ") {
+				inc = append(inc, l)
+			} else {
+				body = append(body, l)
+			}
+		}
+		for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
+			body = body[:len(body)-1]
+		}
+		if len(inc) > 0 {
+			body = append(body, "")
+			body = append(body, inc...)
+		}
+		body = append(body, "")
+		_ = emu.WriteFileAtomic(sessPath, []byte(strings.Join(body, "\n")), 0o644)
+	}
+
+	updatedShared := false
+	sharedCfg := filepath.Join(raRoot, "retroarch.cfg")
+	if data, err := os.ReadFile(sharedCfg); err == nil {
+		if err := SaveRetroArchConfigFile(storageRoot, raRoot, sharedCfg, mergeKeysIntoText(string(data))); err == nil {
+			updatedShared = true
+		}
+	}
+	if updatedShared {
+		return "Applied recommended save config (user-overrides.cfg, retroarch-session.cfg, retroarch.cfg) & enabled Custom Session Config", nil
+	}
+	return "Applied recommended save config (user-overrides.cfg & retroarch-session.cfg) & enabled Custom Session Config", nil
+}

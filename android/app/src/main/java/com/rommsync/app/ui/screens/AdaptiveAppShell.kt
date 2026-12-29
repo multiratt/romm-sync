@@ -383,6 +383,7 @@ fun AdaptiveAppShell(
                         onDeleteRaConfig = { vm.deleteCurrentRetroArchConfig() },
                         onResetRaSessionConfig = { vm.resetCurrentRetroArchSessionConfig() },
                         onExportRaZip = { mode -> vm.exportRetroArchConfigZip(mode) },
+                        onApplyRecommendedSaveConfig = { vm.applyRecommendedSaveConfig() },
                         onCreateRaConfigFile = { core, kind -> vm.createRetroArchConfigFile(core, kind) },
                         onPickZipUri = { vm.startZipImportFromUri(it) },
                         onChangeZipImportMode = { vm.changeZipImportMode(it) },

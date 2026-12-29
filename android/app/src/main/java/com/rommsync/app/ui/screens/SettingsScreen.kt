@@ -126,6 +126,7 @@ fun SettingsScreen(
     onDeleteRaConfig: () -> Unit,
     onResetRaSessionConfig: () -> Unit,
     onExportRaZip: (mode: String) -> Unit,
+    onApplyRecommendedSaveConfig: () -> Unit,
     onCreateRaConfigFile: (String, String) -> Unit,
     onPickZipUri: (Uri) -> Unit,
     onChangeZipImportMode: (String) -> Unit,
@@ -157,8 +158,6 @@ fun SettingsScreen(
     var showDeleteConfigConfirm by remember { mutableStateOf(false) }
     var raFilterQuery by rememberSaveable { mutableStateOf("") }
     var showRaFilter by rememberSaveable { mutableStateOf(false) }
-    var showUpdateRepoEdit by rememberSaveable { mutableStateOf(false) }
-    var updateRepoDraft by rememberSaveable(config.updateRepo) { mutableStateOf(config.updateRepo) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coroutineScope = rememberCoroutineScope()
     var newCoreName by remember { mutableStateOf("Mupen64Plus-Next") }
@@ -752,25 +751,6 @@ fun SettingsScreen(
                         )
                     }
                     item {
-                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("RetroArch Save Setup (One-Time)", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "RetroArch loads battery saves (.srm) before per-game overrides apply. Do this once inside RetroArch:\n1. Settings → Saving → Write Saves to Content Directory → ON\n   (and turn OFF Sort Saves by Core / Content Directory)\n2. Main Menu → Configuration File → Save Current Configuration\nOptional directories:\n• Save States: ${config.savestatesDir}\n• System/BIOS: ${config.biosDir}\n• Optional: Settings → Saving → Auto Save State → OFF (RomM-Sync disables auto-save on quit automatically when Custom Session Config is ON)",
-                                    color = RommColors.TextMuted,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                if (selectedRetroArchPkg.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = onOpenRetroArch,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                                    ) { Text("Open RetroArch", maxLines = 2, textAlign = TextAlign.Center) }
-                                }
-                            }
-                        }
-                    }
-                    item {
                         Button(
                             onClick = onSmartSyncAllBios,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -832,6 +812,36 @@ fun SettingsScreen(
                     }
                 }
                 2 -> {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("One-Click Save Setup", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Applies recommended save, state, BIOS & log settings to user-overrides.cfg and enables Custom Session Config automatically.",
+                                    color = RommColors.TextMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = onApplyRecommendedSaveConfig,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    ) {
+                                        Text("Apply Save Config", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (selectedRetroArchPkg.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = onOpenRetroArch,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier = Modifier.heightIn(min = 42.dp),
+                                        ) {
+                                            Text("Open RetroArch", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1111,7 +1121,7 @@ fun SettingsScreen(
                         ChoiceRow(
                             title = "Gamepad Button Layout",
                             current = config.buttonLayout,
-                            options = listOf("auto" to "Auto", "xbox" to "Xbox (A Confirm)", "nintendo" to "Nintendo (B Confirm)"),
+                            options = listOf("auto" to "Auto", "xbox" to "Xbox (A)", "nintendo" to "Nintendo (B)"),
                             onSelect = { onUpdateConfig(ConfigPatchDTO(buttonLayout = it)) },
                         )
                     }
@@ -1140,9 +1150,9 @@ fun SettingsScreen(
                                 ) {
                                     Text("App Update", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     if (latestRelease?.hasUpdate == true) {
-                                        SyncBadgePill("SERVER")
+                                        SyncBadgePill("UPDATE")
                                     } else if (latestRelease != null) {
-                                        SyncBadgePill("SYNC")
+                                        SyncBadgePill("UP TO DATE")
                                     }
                                 }
                                 Text("Installed: v${BuildConfig.VERSION_NAME}", color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
@@ -1166,35 +1176,16 @@ fun SettingsScreen(
                                     }
                                     Text(updateDownloadDetail, color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                FlowRow(
+                                Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Button(
                                         onClick = onCheckUpdates,
                                         enabled = !updateCheckBusy && updateDownloadFraction == null,
-                                        modifier = Modifier.heightIn(min = 42.dp),
-                                    ) { Text(if (updateCheckBusy) "Checking..." else "Check for Updates", maxLines = 1, softWrap = false) }
-                                    if (latestRelease != null && latestRelease.hasUpdate) {
-                                        Button(
-                                            onClick = { onDownloadInstallUpdate(latestRelease) },
-                                            enabled = updateDownloadFraction == null,
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                        ) { Text("Download & Install APK", maxLines = 1, softWrap = false) }
-                                    }
-                                    if (downloadedApkPath != null && updateDownloadFraction == null) {
-                                        OutlinedButton(
-                                            onClick = onInstallDownloadedApk,
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                        ) { Text(if (needsInstallPermission) "Grant & Install APK" else "Install APK", maxLines = 1, softWrap = false) }
-                                    }
-                                    if (config.skippedUpdateVer.isNotBlank()) {
-                                        OutlinedButton(
-                                            onClick = onClearSkippedUpdate,
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                        ) { Text("Clear Skipped", maxLines = 1, softWrap = false) }
-                                    }
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    ) { Text(if (updateCheckBusy) "Checking..." else "Check Updates", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                     if (latestRelease?.releaseUrl?.isNotBlank() == true) {
                                         OutlinedButton(
                                             onClick = {
@@ -1202,8 +1193,36 @@ fun SettingsScreen(
                                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl)))
                                                 }
                                             },
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                        ) { Text("Open Release Page", maxLines = 1, softWrap = false) }
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                        ) { Text("Open Release Page", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                                    }
+                                }
+                                if ((latestRelease != null && latestRelease.hasUpdate) || (downloadedApkPath != null && updateDownloadFraction == null) || config.skippedUpdateVer.isNotBlank()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        if (latestRelease != null && latestRelease.hasUpdate) {
+                                            Button(
+                                                onClick = { onDownloadInstallUpdate(latestRelease) },
+                                                enabled = updateDownloadFraction == null,
+                                                modifier = Modifier.heightIn(min = 42.dp),
+                                            ) { Text("Download & Install APK", maxLines = 1, softWrap = false) }
+                                        }
+                                        if (downloadedApkPath != null && updateDownloadFraction == null) {
+                                            OutlinedButton(
+                                                onClick = onInstallDownloadedApk,
+                                                modifier = Modifier.heightIn(min = 42.dp),
+                                            ) { Text(if (needsInstallPermission) "Grant & Install APK" else "Install APK", maxLines = 1, softWrap = false) }
+                                        }
+                                        if (config.skippedUpdateVer.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = onClearSkippedUpdate,
+                                                modifier = Modifier.heightIn(min = 42.dp),
+                                            ) { Text("Clear Skipped", maxLines = 1, softWrap = false) }
+                                        }
                                     }
                                 }
                             }
@@ -1215,41 +1234,6 @@ fun SettingsScreen(
                             "Notify on app launch when a newer GitHub Release is available",
                             config.autoCheckUpdates,
                         ) { onUpdateConfig(ConfigPatchDTO(autoCheckUpdates = it)) }
-                    }
-                    item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Update Source Repository", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                                        Text(config.updateRepo.ifBlank { "Not configured" }, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    OutlinedButton(onClick = { showUpdateRepoEdit = !showUpdateRepoEdit }) {
-                                        Text(if (showUpdateRepoEdit) "Close" else "Edit", maxLines = 1, softWrap = false)
-                                    }
-                                }
-                                if (showUpdateRepoEdit) {
-                                    OutlinedTextField(
-                                        value = updateRepoDraft,
-                                        onValueChange = { updateRepoDraft = it },
-                                        label = { Text("GitHub owner/repo") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Button(onClick = {
-                                        onUpdateConfig(ConfigPatchDTO(updateRepo = updateRepoDraft.trim()))
-                                        showUpdateRepoEdit = false
-                                    }) { Text("Save Repo") }
-                                }
-                            }
-                        }
                     }
                     if (latestRelease?.notes?.isNotBlank() == true) {
                         item {
@@ -1293,19 +1277,6 @@ fun SettingsScreen(
                             current = config.logLevel,
                             options = listOf("normal" to "Normal", "verbose" to "Verbose"),
                             onSelect = { onUpdateConfig(ConfigPatchDTO(logLevel = it)) },
-                        )
-                    }
-                    item {
-                        ChoiceRow(
-                            title = "Log Max Size (Per File)",
-                            current = config.logMaxSizeKb.toString(),
-                            options = listOf(
-                                "1024" to "1 MB",
-                                "2048" to "2 MB",
-                                "4096" to "4 MB",
-                                "8192" to "8 MB",
-                            ),
-                            onSelect = { onUpdateConfig(ConfigPatchDTO(logMaxSizeKb = it.toInt())) },
                         )
                     }
                     item {
@@ -1424,7 +1395,7 @@ private fun ChoiceRow(
     options: List<Pair<String, String>>,
     onSelect: (String) -> Unit,
 ) {
-    val useEqualRow = options.size <= 2 && options.all { it.second.length <= 16 }
+    val useEqualRow = (options.size <= 2 && options.all { it.second.length <= 16 }) || (options.size == 3 && options.all { it.second.length <= 13 })
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)

@@ -310,3 +310,26 @@ func TestUserOverridesMergeIntoUserEditedSessionConfig(t *testing.T) {
 		t.Fatalf("expected session cfg video_driver=vulkan to stay dominant:\n%s", got)
 	}
 }
+
+func TestApplyRecommendedSaveConfigAndUnclippedLabel(t *testing.T) {
+	tmp := t.TempDir()
+	storageRoot := filepath.Join(tmp, "RomM-Sync")
+	raRoot := filepath.Join(tmp, "RetroArch")
+	_ = SaveRetroArchConfigFile(storageRoot, raRoot, UserOverridesConfigPath(storageRoot), `fastforward_ratio = "3.000000"`+"\n")
+	summary, err := ApplyRecommendedSaveConfig(storageRoot, raRoot, "com.retroarch.aarch64", AndroidRetroArchOptions{})
+	if err != nil {
+		t.Fatalf("ApplyRecommendedSaveConfig: %v", err)
+	}
+	if !strings.Contains(summary, "Applied recommended save config") {
+		t.Fatalf("unexpected summary: %q", summary)
+	}
+	uo, _ := os.ReadFile(UserOverridesConfigPath(storageRoot))
+	for _, want := range []string{`fastforward_ratio = "3.000000"`, `savefiles_in_content_dir = "true"`, `savestate_auto_save = "false"`, `autosave_interval = "5"`} {
+		if !strings.Contains(string(uo), want) {
+			t.Fatalf("user-overrides.cfg missing %q:\n%s", want, string(uo))
+		}
+	}
+	if got := FormatDeviceLabel("Samsung Galaxy Model Ultra Long Edition", "", ""); got != "Model Ultra Long Edition" {
+		t.Fatalf("expected unclipped label, got %q", got)
+	}
+}
