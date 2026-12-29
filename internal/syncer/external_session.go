@@ -747,11 +747,11 @@ func (m *Manager) PrepareExternalLaunch(ctx context.Context, req LaunchRequest, 
 
 	_ = m.store.TouchRomPlayed(rom.ID)
 	launchNow := time.Now().UTC()
-	go func(rID int, slotName string, ts time.Time, isOnline bool) {
-		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	func() {
+		pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		defer cancel()
-		m.RecordPlaySession(pctx, rID, slotName, ts, ts.Add(time.Second), isOnline)
-	}(rom.ID, spec.ActiveSaveSlot, launchNow, online)
+		m.RecordPlaySession(pctx, rom.ID, spec.ActiveSaveSlot, launchNow, launchNow.Add(time.Second), online)
+	}()
 
 	log.Printf("PrepareExternalLaunch: session=%s rom=%d (%s) core=%s state=%q manageCfg=%v",
 		spec.SessionID, rom.ID, rom.Name, core, stagedAuto, manageConfig)

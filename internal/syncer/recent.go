@@ -95,6 +95,7 @@ func (m *Manager) RecordPlaySession(ctx context.Context, romID int, saveSlot str
 		})
 		cancel()
 		if err == nil {
+			log.Printf("RecordPlaySession ok rom=%d dev=%s slot=%q end=%s", romID, m.cfg.DeviceID, saveSlot, entry.EndTime)
 			return
 		}
 		log.Printf("RecordPlaySession failed rom=%d: %v", romID, err)
@@ -195,11 +196,12 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		sourceDeviceID string
 		hasServerSave  bool
 		hasServerState bool
-		saveSlot       string
-		cachedOffline  bool
+		saveSlot        string
+		cachedOffline   bool
+		fromPlaySession bool
 	}
 	byRom := map[int]*acc{}
-	merge := func(romID int, ts time.Time, devName, devID, slot string, hasSave, hasState, cachedOff bool) {
+	merge := func(romID int, ts time.Time, devName, devID, slot string, hasSave, hasState, cachedOff, fromSession bool) {
 		if romID <= 0 {
 			return
 		}
@@ -214,7 +216,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		if hasState {
 			cur.hasServerState = true
 		}
-		if ts.After(cur.playedAt) || cur.playedAt.IsZero() {
+		if ts.After(cur.playedAt) || cur.playedAt.IsZero() || (fromSession && !cur.fromPlaySession && ts.Equal(cur.playedAt)) {
 			cur.playedAt = ts
 			cur.sourceDevice = devName
 			cur.sourceDeviceID = devID
@@ -222,6 +224,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 				cur.saveSlot = slot
 			}
 			cur.cachedOffline = cachedOff
+			cur.fromPlaySession = fromSession
 		} else {
 			if cur.sourceDevice == "" && devName != "" {
 				cur.sourceDevice = devName
@@ -250,7 +253,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		if slot == "" {
 			slot = m.cfg.DefaultSaveSlot
 		}
-		merge(lr.RomID, ts, selfDisplay, m.cfg.DeviceID, slot, false, false, false)
+		merge(lr.RomID, ts, selfDisplay, m.cfg.DeviceID, slot, false, false, false, false)
 	}
 
 	if online && m.client != nil {
@@ -295,12 +298,12 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 
 		var cacheList []store.RecentCacheEntry
 		serverMap := map[int]*acc{}
-		recordServer := func(romID int, ts time.Time, devID string, labels []string, isBrowser bool, slot string, hasSave, hasState bool) {
+		recordServer := func(romID int, ts time.Time, devID string, labels []string, isBrowser bool, slot string, hasSave, hasState, fromSession bool) {
 			if romID <= 0 {
 				return
 			}
 			dName := labelDevice(devID, labels, isBrowser)
-			merge(romID, ts, dName, devID, slot, hasSave, hasState, false)
+			merge(romID, ts, dName, devID, slot, hasSave, hasState, false, fromSession)
 
 			sc, ok := serverMap[romID]
 			if !ok {
@@ -313,17 +316,18 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 			if hasState {
 				sc.hasServerState = true
 			}
-			if ts.After(sc.playedAt) || sc.playedAt.IsZero() {
+			if ts.After(sc.playedAt) || sc.playedAt.IsZero() || (fromSession && !sc.fromPlaySession && ts.Equal(sc.playedAt)) {
 				sc.playedAt = ts
 				sc.sourceDevice = dName
 				sc.sourceDeviceID = devID
+				sc.fromPlaySession = fromSession
 				if slot != "" {
 					sc.saveSlot = slot
 				}
 			}
 		}
 
-		if sessions, err := m.client.GetPlaySessions(pctx, 100); err == nil {
+		if sessions, err := m.client.GetPlaySessions(pctx, 200); err == nil {
 			for _, ps := range sessions {
 				if ps.RomID == nil || *ps.RomID <= 0 {
 					continue
@@ -348,7 +352,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 						continue
 					}
 				}
-				recordServer(*ps.RomID, ts, devID, nil, false, slot, false, false)
+				recordServer(*ps.RomID, ts, devID, nil, false, slot, false, false, true)
 			}
 		} else {
 			log.Printf("BuildRecentGames: GetPlaySessions failed: %v", err)
@@ -359,12 +363,12 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 				if sv.OriginDeviceID != nil {
 					devID = *sv.OriginDeviceID
 				}
-				recordServer(sv.RomID, sv.UpdatedAt, devID, sv.Labels, sv.SlotName() == "", sv.SlotName(), true, false)
+				recordServer(sv.RomID, sv.UpdatedAt, devID, sv.Labels, sv.SlotName() == "", sv.SlotName(), true, false, false)
 			}
 		}
 		if states, err := m.client.ListAllStates(pctx); err == nil {
 			for _, st := range states {
-				recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, false, "", false, true)
+				recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, false, "", false, true, false)
 			}
 		}
 		cancel()
@@ -388,7 +392,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		cached, _ := m.store.ListRecentCache(limit)
 		for _, ce := range cached {
 			ts := parseTimeFlex(ce.PlayedAt)
-			merge(ce.RomID, ts, ce.SourceDevice, ce.SourceDeviceID, ce.SaveSlot, ce.HasServerSave, ce.HasServerState, true)
+			merge(ce.RomID, ts, ce.SourceDevice, ce.SourceDeviceID, ce.SaveSlot, ce.HasServerSave, ce.HasServerState, true, false)
 		}
 	}
 

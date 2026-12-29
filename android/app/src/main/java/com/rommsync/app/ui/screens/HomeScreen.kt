@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,7 +74,8 @@ fun HomeScreen(
         add(HomeTile("Recent Play", "$recentCount game(s)", icon = Icons.Default.History, tint = RommColors.BadgeOther, onClick = onOpenRecent))
         add(HomeTile("Search ROMs", "All platforms", icon = Icons.Default.Search, tint = RommColors.Primary, onClick = onOpenSearch))
         platforms.forEach { p ->
-            val sub = if (p.downloadedCount > 0) "${p.romCount} ROMs · ${p.downloadedCount} local" else "${p.romCount} ROMs"
+            val romWord = if (p.romCount == 1) "1 ROM" else "${p.romCount} ROMs"
+            val sub = if (p.downloadedCount > 0) "$romWord · ${p.downloadedCount} local" else romWord
             val (abbr, color) = platformVisual(p)
             add(HomeTile(p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
         }
@@ -124,7 +125,7 @@ fun HomeScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = if (isLandscape) 104.dp else 112.dp)
+                        .height(if (isLandscape) 128.dp else 124.dp)
                         .clickable(onClick = tile.onClick),
                     colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
                     border = BorderStroke(1.dp, RommColors.Border),

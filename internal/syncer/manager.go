@@ -1118,11 +1118,11 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 		_ = m.store.TouchRomPlayed(rom.ID)
 		launchSlot := effectiveActiveSlot(*lr, m.cfg.DefaultSaveSlot)
 		launchTs := time.Now().UTC()
-		go func(rID int, slotName string, ts time.Time, isOnline bool) {
-			pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		func() {
+			pctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 			defer cancel()
-			m.RecordPlaySession(pctx, rID, slotName, ts, ts.Add(time.Second), isOnline)
-		}(rom.ID, launchSlot, launchTs, m.IsOnline())
+			m.RecordPlaySession(pctx, rom.ID, launchSlot, launchTs, launchTs.Add(time.Second), m.IsOnline())
+		}()
 		launchRes, launchErr = rocknix.LaunchGame(rocknix.LaunchOptions{
 			RunEmuPath:           m.cfg.RunEmuPath,
 			RomPath:              lr.LocalPath,
