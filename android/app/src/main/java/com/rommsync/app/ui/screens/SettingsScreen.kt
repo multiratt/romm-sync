@@ -26,6 +26,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -66,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -540,51 +544,7 @@ fun SettingsScreen(
         )
     }
 
-    if (capturingInputAction != null) {
-        val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == capturingInputAction }?.label ?: capturingInputAction
-        AlertDialog(
-            onDismissRequest = onCancelNavCapture,
-            containerColor = RommColors.Surface,
-            title = { Text("Bind $label", color = RommColors.TextPrimary) },
-            text = {
-                Text(
-                    "Press the controller button you want to assign.\nButtons already in use must be cleared first.\nPress Back to cancel.",
-                    color = RommColors.TextMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onCancelNavCapture) { Text("Cancel", color = RommColors.Primary) }
-            },
-        )
-    }
-
-    if (testingControllerInput) {
-        AlertDialog(
-            onDismissRequest = { onSetTestingControllerInput(false) },
-            containerColor = RommColors.Surface,
-            title = { Text("Test Controller Input", color = RommColors.TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        lastTestedInputText.ifBlank { "Press any controller button..." },
-                        color = RommColors.Primary,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "Tap Close when finished.",
-                        color = RommColors.TextMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = { onSetTestingControllerInput(false) }) { Text("Close") }
-            },
-        )
-    }
-
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(selectedTabIndex = tab, containerColor = RommColors.Surface, edgePadding = 8.dp) {
             listOf("Sync", "Play & BIOS", "RetroArch Config", "Display & Input", "Update", "Account & Logs").forEachIndexed { idx, title ->
@@ -1273,9 +1233,16 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                                val previewLines = GamepadSupport.buildRetroArchAndroidInputLines(activeProf, resolvedLayout)
+                                    .lines().count { it.isNotBlank() }
+                                val ovSub = if (activeProf.overrideInGame) {
+                                    "ON — writes $previewLines input_player1_* keys to retroarch-session.cfg"
+                                } else {
+                                    "OFF — lets RetroArch autoconfig handle games cleanly"
+                                }
                                 SwitchRow(
                                     "Override In-Game Controls",
-                                    "Keep OFF to let RetroArch autoconfig handle games cleanly",
+                                    ovSub,
                                     activeProf.overrideInGame,
                                 ) { checked ->
                                     onUpdateInputProfile { it.copy(overrideInGame = checked) }
@@ -1575,6 +1542,80 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    // In-window overlays (NOT AlertDialog) so MainActivity.dispatchKeyEvent and
+    // dispatchGenericMotionEvent capture every gamepad button, trigger, and D-pad hat.
+    if (capturingInputAction != null) {
+        val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == capturingInputAction }?.label ?: capturingInputAction
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(0.88f),
+                colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                border = BorderStroke(1.dp, RommColors.Primary),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Bind $label", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Press any button, trigger (L2/R2), or D-pad direction on your controller.\nButtons already in use must be cleared first.",
+                        color = RommColors.TextMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onCancelNavCapture) { Text("Cancel", color = RommColors.Primary) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (testingControllerInput) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(0.88f),
+                colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                border = BorderStroke(1.dp, RommColors.Primary),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Test Controller Input", color = RommColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        lastTestedInputText.ifBlank { "Press any controller button..." },
+                        color = RommColors.Primary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "Events are also logged to RomM-Sync logs ([input] ...).",
+                        color = RommColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(onClick = { onSetTestingControllerInput(false) }) { Text("Close") }
+                    }
+                }
+            }
+        }
+    }
     }
 }
 

@@ -39,8 +39,9 @@ type Engine struct {
 	dl           *downloader.Downloader
 	logWriter    *logging.RotatingFileWriter
 	dlCancel     context.CancelFunc
-	raVersionStr string
-	raMenuScale  string
+	raVersionStr     string
+	raMenuScale      string
+	raInputOverrides string
 }
 
 // SetTimeZone configures Go's process-wide local timezone so log timestamps
@@ -167,7 +168,8 @@ func (e *Engine) rebuildClientsLocked() {
 		},
 	})
 	mgr.SetAndroidRetroArchOptions(syncer.AndroidRetroArchOptions{
-		MenuScale: e.raMenuScale,
+		MenuScale:      e.raMenuScale,
+		InputOverrides: e.raInputOverrides,
 	})
 	dl := downloader.New(client, e.store, downloader.Options{
 		ExtractArchives: e.cfg.ExtractArchives,
@@ -212,7 +214,22 @@ func (e *Engine) SetAndroidRetroArchPrefs(menuScale string) {
 	e.raMenuScale = strings.TrimSpace(menuScale)
 	mgr := e.mgr
 	opts := syncer.AndroidRetroArchOptions{
-		MenuScale: e.raMenuScale,
+		MenuScale:      e.raMenuScale,
+		InputOverrides: e.raInputOverrides,
+	}
+	e.mu.Unlock()
+	if mgr != nil {
+		mgr.SetAndroidRetroArchOptions(opts)
+	}
+}
+
+func (e *Engine) SetAndroidInputOverrides(lines string) {
+	e.mu.Lock()
+	e.raInputOverrides = strings.TrimSpace(lines)
+	mgr := e.mgr
+	opts := syncer.AndroidRetroArchOptions{
+		MenuScale:      e.raMenuScale,
+		InputOverrides: e.raInputOverrides,
 	}
 	e.mu.Unlock()
 	if mgr != nil {
@@ -1720,7 +1737,8 @@ func (e *Engine) ResetRetroArchSessionConfig(retroarchPkg string) (string, error
 	menuScale := e.raMenuScale
 	e.mu.Unlock()
 	return syncer.ResetRetroArchSessionConfig(e.resolvedStorageRoot(), retroarchPkg, syncer.AndroidRetroArchOptions{
-		MenuScale: menuScale,
+		MenuScale:      menuScale,
+		InputOverrides: e.raInputOverrides,
 	})
 }
 
@@ -1771,6 +1789,7 @@ func (e *Engine) ApplyRecommendedSaveConfig(retroarchPkg string) (string, error)
 	menuScale := e.raMenuScale
 	e.mu.Unlock()
 	return syncer.ApplyRecommendedSaveConfig(e.resolvedStorageRoot(), "/storage/emulated/0/RetroArch", retroarchPkg, syncer.AndroidRetroArchOptions{
-		MenuScale: menuScale,
+		MenuScale:      menuScale,
+		InputOverrides: e.raInputOverrides,
 	})
 }

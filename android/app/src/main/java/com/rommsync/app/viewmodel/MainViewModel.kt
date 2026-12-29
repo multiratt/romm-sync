@@ -242,6 +242,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!raVer.isNullOrBlank()) RommCoreRepository.setRetroArchVersion(raVer)
                 RommCoreRepository.setAndroidRetroArchPrefs(menuScale)
                 val cfg = RommCoreRepository.getConfig()
+                val initProf = savedProfiles[initialProfileKey] ?: AndroidInputProfile(buttonLayout = cfg.buttonLayout.ifBlank { "auto" })
+                val initLayout = GamepadSupport.resolvedLayout(initProf, connectedPads, cfg.buttonLayout)
+                RommCoreRepository.setAndroidInputOverrides(GamepadSupport.buildRetroArchAndroidInputLines(initProf, initLayout))
+                logInputEvent("bootstrap count=${connectedPads.size} activeProfile=\"$initialProfileKey\" override=${initProf.overrideInGame} pads=[${connectedPads.joinToString(", ") { GamepadSupport.describeController(it) }}]")
                 val dash = RommCoreRepository.getDashboard()
                 _state.update {
                     it.copy(
@@ -629,6 +633,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     manageConfig = _state.value.manageRetroArchConfig,
                     biosModeOverride = biosModeOverride,
                 )
+                val launchState = _state.value
+                val launchProfKey = launchState.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+                val launchProf = launchState.inputProfiles[launchProfKey]
+                    ?: AndroidInputProfile(buttonLayout = launchState.config.buttonLayout.ifBlank { "auto" })
+                val launchLayout = GamepadSupport.resolvedLayout(launchProf, launchState.connectedControllers, launchState.config.buttonLayout)
+                val launchInputLines = GamepadSupport.buildRetroArchAndroidInputLines(launchProf, launchLayout)
+                RommCoreRepository.setAndroidInputOverrides(launchInputLines)
+                logInputEvent("launch profile=\"$launchProfKey\" layout=$launchLayout override=${launchProf.overrideInGame} overrideLines=${launchInputLines.lines().count { it.isNotBlank() }}")
                 val quitOnFocusLoss = _state.value.forceCleanRetroArchExit
                 val intent: Intent = RetroArchLauncher.buildLaunchIntent(ctx, spec, pkg, quitOnFocusLoss)
                 RommCoreRepository.logMessage(
@@ -888,18 +900,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Controller & Input Profiles
+    fun logInputEvent(msg: String) {
+        RommCoreRepository.logMessage("[input] $msg")
+    }
+
+    private fun syncAndroidInputOverridesAsync(stateSnap: AppUiState) {
+        val profKey = stateSnap.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+        val prof = stateSnap.inputProfiles[profKey]
+            ?: AndroidInputProfile(buttonLayout = stateSnap.config.buttonLayout.ifBlank { "auto" })
+        val layout = GamepadSupport.resolvedLayout(prof, stateSnap.connectedControllers, stateSnap.config.buttonLayout)
+        val lines = GamepadSupport.buildRetroArchAndroidInputLines(prof, layout)
+        viewModelScope.launch {
+            runCatching { RommCoreRepository.setAndroidInputOverrides(lines) }
+        }
+    }
+
     fun refreshControllers() {
         val pads = runCatching { GamepadSupport.detectConnectedControllers() }.getOrDefault(emptyList())
+        val prevDesc = _state.value.connectedControllers.joinToString(", ") { GamepadSupport.describeController(it) }
+        val nextDesc = pads.joinToString(", ") { GamepadSupport.describeController(it) }
         _state.update { cur ->
             val nextKey = if (cur.activeInputProfileMode.isNotBlank()) {
                 cur.editingInputProfileKey
             } else {
                 GamepadSupport.effectiveProfileKey(cur.activeInputProfileMode, cur.inputProfiles, pads)
             }
-            cur.copy(
+            val updated = cur.copy(
                 connectedControllers = pads,
                 editingInputProfileKey = nextKey,
             )
+            syncAndroidInputOverridesAsync(updated)
+            updated
+        }
+        if (prevDesc != nextDesc) {
+            logInputEvent("scan count=${pads.size} activeProfile=\"${_state.value.editingInputProfileKey}\" pads=[$nextDesc]")
         }
     }
 
@@ -919,11 +953,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cur.inputProfiles + (clean to AndroidInputProfile(buttonLayout = cur.config.buttonLayout.ifBlank { "auto" }))
             }
             saveInputProfilesLocked(profiles, cur.activeInputProfileMode)
-            cur.copy(
+            val updated = cur.copy(
                 inputProfiles = profiles,
                 editingInputProfileKey = clean,
             )
+            syncAndroidInputOverridesAsync(updated)
+            updated
         }
+        logInputEvent("profile select key=\"$clean\" mode=\"${_state.value.activeInputProfileMode.ifBlank { "auto" }}\"")
     }
 
     fun toggleInputProfileLock() {
@@ -944,7 +981,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = updater(existing)
             val nextMap = cur.inputProfiles + (key to updated)
             saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
-            cur.copy(inputProfiles = nextMap)
+            val nextState = cur.copy(inputProfiles = nextMap)
+            syncAndroidInputOverridesAsync(nextState)
+            logInputEvent("profile update key=\"$key\" layout=${updated.buttonLayout} override=${updated.overrideInGame} navKeys=${updated.navMap.size}")
+            nextState
         }
     }
 
@@ -964,19 +1004,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateEditingInputProfile { prof ->
             prof.copy(navMap = prof.navMap + (actionKey to GamepadSupport.CLEARED_KEYCODE))
         }
+        logInputEvent("bind cleared action=$actionKey profile=\"${_state.value.editingInputProfileKey}\"")
         val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
         _state.update { it.copy(snackbarMessage = "$label cleared") }
     }
 
     fun startNavCapture(actionKey: String) {
+        logInputEvent("bind start action=$actionKey profile=\"${_state.value.editingInputProfileKey}\"")
         _state.update { it.copy(capturingInputAction = actionKey, testingControllerInput = false) }
     }
 
     fun cancelNavCapture() {
+        logInputEvent("bind cancelled action=${_state.value.capturingInputAction.orEmpty()}")
         _state.update { it.copy(capturingInputAction = null) }
     }
 
     fun setTestingControllerInput(active: Boolean) {
+        logInputEvent("test input ${if (active) "started" else "closed"}")
         _state.update {
             it.copy(
                 testingControllerInput = active,
@@ -986,21 +1030,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleCapturedKeyEvent(keyCode: Int, deviceName: String): Boolean {
+    fun handleCapturedKeyEvent(keyCode: Int, deviceName: String, source: String = "KeyEvent"): Boolean {
         val cur = _state.value
         val devSuffix = if (deviceName.isNotBlank()) " · $deviceName" else ""
         if (cur.testingControllerInput) {
-            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && cur.lastTestedInputText.contains("Back")) {
-                setTestingControllerInput(false)
-                return true
-            }
+            val label = GamepadSupport.keyCodeLabel(keyCode)
+            logInputEvent("test event src=$source key=$keyCode ($label) dev=\"$deviceName\"")
             _state.update {
-                it.copy(lastTestedInputText = "${GamepadSupport.keyCodeLabel(keyCode)} (code $keyCode)$devSuffix")
+                it.copy(lastTestedInputText = "$label (code $keyCode, $source)$devSuffix")
             }
             return true
         }
         val actionKey = cur.capturingInputAction ?: return false
-        if (keyCode == android.view.KeyEvent.KEYCODE_BACK || keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
+        logInputEvent("bind event src=$source key=$keyCode (${GamepadSupport.keyCodeLabel(keyCode)}) dev=\"$deviceName\" target=$actionKey")
+        if (keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
             _state.update { it.copy(capturingInputAction = null, snackbarMessage = "Bind cancelled") }
             return true
         }
@@ -1010,6 +1053,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val conflict = GamepadSupport.findNavConflict(prof, actionKey, keyCode, layout)
         if (conflict != null) {
             val conflictLabel = GamepadSupport.navActionSpecs.firstOrNull { it.key == conflict }?.label ?: conflict
+            logInputEvent("bind conflict key=$keyCode (${GamepadSupport.keyCodeLabel(keyCode)}) target=$actionKey usedBy=$conflict (blocked)")
             _state.update {
                 it.copy(
                     capturingInputAction = null,
@@ -1022,13 +1066,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nextMap = cur.inputProfiles + (profKey to nextProf)
         saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
         val actionLabel = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
-        _state.update {
-            it.copy(
-                inputProfiles = nextMap,
-                capturingInputAction = null,
-                snackbarMessage = "Bound $actionLabel → ${GamepadSupport.keyCodeLabel(keyCode)}",
-            )
-        }
+        logInputEvent("bind saved profile=\"$profKey\" action=$actionKey -> key=$keyCode (${GamepadSupport.keyCodeLabel(keyCode)})")
+        val nextState = cur.copy(
+            inputProfiles = nextMap,
+            capturingInputAction = null,
+            snackbarMessage = "Bound $actionLabel → ${GamepadSupport.keyCodeLabel(keyCode)}",
+        )
+        syncAndroidInputOverridesAsync(nextState)
+        _state.update { nextState }
         return true
     }
 

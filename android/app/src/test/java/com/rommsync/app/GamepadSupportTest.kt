@@ -1,6 +1,7 @@
 package com.rommsync.app
 
 import android.view.KeyEvent
+import android.view.MotionEvent
 import com.rommsync.app.platform.AndroidInputProfile
 import com.rommsync.app.platform.ConnectedController
 import com.rommsync.app.platform.GamepadSupport
@@ -51,9 +52,35 @@ class GamepadSupportTest {
     }
 
     @Test
-    fun vidPidHexFormatsLowercaseFourDigitHex() {
-        val pad = ConnectedController(1, "Xbox Series Controller", vendorId = 0x045e, productId = 0x0b12, isExternal = true)
+    fun motionAxisMapsTriggersAndHatToKeyCodes() {
+        assertEquals(KeyEvent.KEYCODE_BUTTON_L2, GamepadSupport.axisValueToKeyCode(MotionEvent.AXIS_LTRIGGER, 0.9f))
+        assertEquals(KeyEvent.KEYCODE_BUTTON_R2, GamepadSupport.axisValueToKeyCode(MotionEvent.AXIS_RTRIGGER, 0.9f))
+        assertEquals(KeyEvent.KEYCODE_DPAD_LEFT, GamepadSupport.axisValueToKeyCode(MotionEvent.AXIS_HAT_X, -1.0f))
+        assertEquals(KeyEvent.KEYCODE_DPAD_DOWN, GamepadSupport.axisValueToKeyCode(MotionEvent.AXIS_HAT_Y, 1.0f))
+        assertNull(GamepadSupport.axisValueToKeyCode(MotionEvent.AXIS_LTRIGGER, 0.1f))
+    }
+
+    @Test
+    fun buildRetroArchAndroidInputLinesRespectsOverrideAndCleared() {
+        val off = AndroidInputProfile(buttonLayout = "xbox", overrideInGame = false)
+        assertEquals("", GamepadSupport.buildRetroArchAndroidInputLines(off, "xbox"))
+
+        val on = AndroidInputProfile(
+            buttonLayout = "xbox",
+            overrideInGame = true,
+            navMap = mapOf("confirm" to KeyEvent.KEYCODE_BUTTON_B, "back" to GamepadSupport.CLEARED_KEYCODE),
+        )
+        val out = GamepadSupport.buildRetroArchAndroidInputLines(on, "xbox")
+        assertTrue(out.contains("input_autodetect_enable = \"false\""))
+        assertTrue(out.contains("input_player1_a_btn = \"${KeyEvent.KEYCODE_BUTTON_B}\""))
+        assertTrue(out.contains("input_player1_b_btn = \"nul\""))
+        assertTrue(out.contains("input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""))
+    }
+
+    @Test
+    fun vidPidHexAndDescribeController() {
+        val pad = ConnectedController(5, "Xbox Series Controller", vendorId = 0x045e, productId = 0x0b12, isExternal = true)
         assertEquals("045e:0b12", pad.vidPidHex)
-        assertTrue(GamepadSupport.keyCodeLabel(KeyEvent.KEYCODE_BUTTON_L2).contains("L2"))
+        assertTrue(GamepadSupport.describeController(pad).contains("vidpid=045e:0b12"))
     }
 }

@@ -3,6 +3,7 @@ package com.rommsync.app.platform
 import android.os.Build
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -245,6 +246,75 @@ object GamepadSupport {
             "nintendo" -> keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_BACK
             else -> keyCode == KeyEvent.KEYCODE_BUTTON_B || keyCode == KeyEvent.KEYCODE_BACK
         }
+    }
+
+    fun describeController(c: ConnectedController): String {
+        val vp = c.vidPidHex.ifBlank { "n/a" }
+        return "\"${c.name}\" vidpid=$vp id=${c.deviceId} ext=${c.isExternal}"
+    }
+
+    // Maps analog trigger & hat MotionEvent axes to Android KeyEvent codes for Bind / Test Input.
+    fun axisValueToKeyCode(axis: Int, value: Float, threshold: Float = 0.5f): Int? {
+        return when (axis) {
+            MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE ->
+                if (value >= threshold) KeyEvent.KEYCODE_BUTTON_L2 else null
+            MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS ->
+                if (value >= threshold) KeyEvent.KEYCODE_BUTTON_R2 else null
+            MotionEvent.AXIS_HAT_X -> when {
+                value <= -threshold -> KeyEvent.KEYCODE_DPAD_LEFT
+                value >= threshold -> KeyEvent.KEYCODE_DPAD_RIGHT
+                else -> null
+            }
+            MotionEvent.AXIS_HAT_Y -> when {
+                value <= -threshold -> KeyEvent.KEYCODE_DPAD_UP
+                value >= threshold -> KeyEvent.KEYCODE_DPAD_DOWN
+                else -> null
+            }
+            else -> null
+        }
+    }
+
+    fun axisName(axis: Int): String = when (axis) {
+        MotionEvent.AXIS_LTRIGGER -> "LTRIGGER"
+        MotionEvent.AXIS_RTRIGGER -> "RTRIGGER"
+        MotionEvent.AXIS_BRAKE -> "BRAKE"
+        MotionEvent.AXIS_GAS -> "GAS"
+        MotionEvent.AXIS_HAT_X -> "HAT_X"
+        MotionEvent.AXIS_HAT_Y -> "HAT_Y"
+        else -> "AXIS_$axis"
+    }
+
+    // Builds RetroArch Android input_player1_* lines (using Android KeyEvent integers) when Override In-Game Controls is ON.
+    fun buildRetroArchAndroidInputLines(profile: AndroidInputProfile, layout: String): String {
+        if (!profile.overrideInGame) return ""
+        val mapping = listOf(
+            "input_player1_a_btn" to "confirm",
+            "input_player1_b_btn" to "back",
+            "input_player1_x_btn" to "x",
+            "input_player1_y_btn" to "y",
+            "input_player1_l_btn" to "l1",
+            "input_player1_r_btn" to "r1",
+            "input_player1_l2_btn" to "l2",
+            "input_player1_r2_btn" to "r2",
+            "input_player1_l3_btn" to "l3",
+            "input_player1_r3_btn" to "r3",
+            "input_player1_start_btn" to "start",
+            "input_player1_select_btn" to "select",
+        )
+        val out = mutableListOf(
+            "input_autodetect_enable = \"false\"",
+            "input_player1_joypad_index = \"0\"",
+        )
+        for ((raKey, actionKey) in mapping) {
+            val code = effectiveKeyCodeForAction(profile, actionKey, layout)
+            val valStr = if (code > 0) code.toString() else "nul"
+            out += "$raKey = \"$valStr\""
+        }
+        out += "input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""
+        out += "input_player1_down_btn = \"${KeyEvent.KEYCODE_DPAD_DOWN}\""
+        out += "input_player1_left_btn = \"${KeyEvent.KEYCODE_DPAD_LEFT}\""
+        out += "input_player1_right_btn = \"${KeyEvent.KEYCODE_DPAD_RIGHT}\""
+        return out.joinToString("\n")
     }
 
     fun serializeProfiles(profiles: Map<String, AndroidInputProfile>): String {

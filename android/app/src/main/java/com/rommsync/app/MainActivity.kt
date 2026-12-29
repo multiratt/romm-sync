@@ -3,7 +3,9 @@ package com.rommsync.app
 import android.content.Context
 import android.hardware.input.InputManager
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -33,14 +35,19 @@ class MainActivity : ComponentActivity() {
 
     private val inputDeviceListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) {
+            val dev = InputDevice.getDevice(deviceId)
+            vm.logInputEvent("hotplug added id=$deviceId name=\"${dev?.name.orEmpty()}\"")
             vm.refreshControllers()
         }
 
         override fun onInputDeviceRemoved(deviceId: Int) {
+            vm.logInputEvent("hotplug removed id=$deviceId")
             vm.refreshControllers()
         }
 
         override fun onInputDeviceChanged(deviceId: Int) {
+            val dev = InputDevice.getDevice(deviceId)
+            vm.logInputEvent("hotplug changed id=$deviceId name=\"${dev?.name.orEmpty()}\"")
             vm.refreshControllers()
         }
     }
@@ -94,19 +101,64 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var lastMotionKeyCode: Int = 0
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val ui = vm.state.value
         val capturing = ui.capturingInputAction != null
         val testing = ui.testingControllerInput
         if ((capturing || testing) && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            if (!GamepadSupport.isIgnoredSystemKey(event.keyCode)) {
-                val devName = event.device?.name.orEmpty()
-                if (vm.handleCapturedKeyEvent(event.keyCode, devName)) {
-                    return true
-                }
+            val devName = event.device?.name.orEmpty()
+            if (GamepadSupport.isIgnoredSystemKey(event.keyCode)) {
+                vm.logInputEvent("ignored system key=${event.keyCode} dev=\"$devName\"")
+            } else if (vm.handleCapturedKeyEvent(event.keyCode, devName, source = "KeyEvent")) {
+                return true
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val ui = vm.state.value
+        val capturing = ui.capturingInputAction != null
+        val testing = ui.testingControllerInput
+        if (capturing || testing) {
+            val devName = event.device?.name.orEmpty()
+            val axes = intArrayOf(
+                MotionEvent.AXIS_LTRIGGER,
+                MotionEvent.AXIS_RTRIGGER,
+                MotionEvent.AXIS_BRAKE,
+                MotionEvent.AXIS_GAS,
+                MotionEvent.AXIS_HAT_X,
+                MotionEvent.AXIS_HAT_Y,
+            )
+            var matchedCode: Int? = null
+            var matchedAxis = 0
+            var matchedVal = 0f
+            for (axis in axes) {
+                val v = event.getAxisValue(axis)
+                val kc = GamepadSupport.axisValueToKeyCode(axis, v)
+                if (kc != null) {
+                    matchedCode = kc
+                    matchedAxis = axis
+                    matchedVal = v
+                    break
+                }
+            }
+            if (matchedCode != null) {
+                if (matchedCode != lastMotionKeyCode) {
+                    lastMotionKeyCode = matchedCode
+                    val src = "Motion/${GamepadSupport.axisName(matchedAxis)}(${String.format("%.2f", matchedVal)})"
+                    if (vm.handleCapturedKeyEvent(matchedCode, devName, source = src)) {
+                        return true
+                    }
+                }
+                return true
+            } else {
+                lastMotionKeyCode = 0
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun onPause() {

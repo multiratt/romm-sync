@@ -246,6 +246,7 @@ func RetroArchCoreDisplayName(core string) string {
 type AndroidRetroArchOptions struct {
 	MenuScale            string // e.g. "1.250000", "1.500000", "2.000000"
 	AndroidRetroArchRoot string // defaults to "/storage/emulated/0/RetroArch" on Android host
+	InputOverrides       string // Optional input_player1_* overrides written before #include
 }
 
 // WriteManagedAndroidRetroArchConfig delegates to WriteManagedAndroidRetroArchConfigWithOpts
@@ -262,6 +263,16 @@ func WriteManagedAndroidRetroArchConfigWithOpts(cfgPath, saveDir, stateDir, bios
 		retroarchPkg = "com.retroarch.aarch64"
 	}
 	baseCfg := fmt.Sprintf("/storage/emulated/0/Android/data/%s/files/retroarch.cfg", retroarchPkg)
+	if _, err := os.Stat(baseCfg); err != nil {
+		raRoot := strings.TrimSpace(opts.AndroidRetroArchRoot)
+		if raRoot == "" {
+			raRoot = "/storage/emulated/0/RetroArch"
+		}
+		altCfg := filepath.Join(raRoot, "retroarch.cfg")
+		if _, err2 := os.Stat(altCfg); err2 == nil {
+			baseCfg = altCfg
+		}
+	}
 	autoLoad := "false"
 	if autoLoadState {
 		autoLoad = "true"
@@ -315,6 +326,19 @@ func WriteManagedAndroidRetroArchConfigWithOpts(cfgPath, saveDir, stateDir, bios
 			fmt.Sprintf(`menu_scale_factor = "%s"`, menuScale),
 		)
 	}
+	inputCount := 0
+	if inp := strings.TrimSpace(opts.InputOverrides); inp != "" {
+		lines = append(lines, ``, `# RomM-Sync controller input overrides`)
+		for _, ln := range strings.Split(inp, "\n") {
+			trim := strings.TrimSpace(ln)
+			if trim == "" || strings.HasPrefix(trim, "#") {
+				continue
+			}
+			lines = append(lines, trim)
+			inputCount++
+		}
+	}
+	log.Printf("WriteManagedAndroidRetroArchConfig: baseCfg=%q inputOverrides=%d autoLoad=%s", baseCfg, inputCount, autoLoad)
 	// Append any user-edited overrides from <storageRoot>/retroarch/user-overrides.cfg
 	// BEFORE #include so they override RetroArch's base retroarch.cfg.
 	storageRoot := filepath.Dir(filepath.Dir(cfgPath))

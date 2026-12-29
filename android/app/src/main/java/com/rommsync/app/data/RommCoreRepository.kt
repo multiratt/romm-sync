@@ -117,6 +117,10 @@ object RommCoreRepository {
         eng().setAndroidRetroArchPrefs(menuScale)
     }
 
+    suspend fun setAndroidInputOverrides(lines: String) = withContext(Dispatchers.IO) {
+        eng().setAndroidInputOverrides(lines)
+    }
+
     suspend fun checkOnline(): OnlineStatusDTO = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().checkOnlineJSON())
     }
