@@ -46,9 +46,14 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onInputDeviceChanged(deviceId: Int) {
-            val dev = InputDevice.getDevice(deviceId)
-            vm.logInputEvent("hotplug changed id=$deviceId name=\"${dev?.name.orEmpty()}\"")
-            vm.refreshControllers()
+            val dev = InputDevice.getDevice(deviceId) ?: return
+            val src = dev.sources
+            val isPad = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+            if (isPad && !dev.isVirtual) {
+                vm.logInputEvent("hotplug changed id=$deviceId name=\"${dev.name.orEmpty()}\"")
+                vm.refreshControllers()
+            }
         }
     }
 

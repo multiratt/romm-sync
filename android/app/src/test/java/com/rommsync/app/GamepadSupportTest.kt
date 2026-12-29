@@ -68,13 +68,29 @@ class GamepadSupportTest {
         val on = AndroidInputProfile(
             buttonLayout = "xbox",
             overrideInGame = true,
-            navMap = mapOf("confirm" to KeyEvent.KEYCODE_BUTTON_B, "back" to GamepadSupport.CLEARED_KEYCODE),
+            navMap = mapOf(
+                "confirm" to KeyEvent.KEYCODE_BUTTON_A,
+                "back" to GamepadSupport.CLEARED_KEYCODE,
+                "l2" to KeyEvent.KEYCODE_BUTTON_L2,
+                "r2" to KeyEvent.KEYCODE_BUTTON_R2,
+                "guide" to KeyEvent.KEYCODE_BUTTON_MODE,
+            ),
+            navSources = mapOf(
+                "l2" to "Motion/LTRIGGER(0.85)",
+                "r2" to "Motion/GAS(0.90)",
+            ),
         )
         val out = GamepadSupport.buildRetroArchAndroidInputLines(on, "xbox")
         assertTrue(out.contains("input_autodetect_enable = \"false\""))
-        assertTrue(out.contains("input_player1_a_btn = \"${KeyEvent.KEYCODE_BUTTON_B}\""))
-        assertTrue(out.contains("input_player1_b_btn = \"nul\""))
-        assertTrue(out.contains("input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""))
+        // RetroPad positional alignment: confirm(South)->b, back(East)->a
+        assertTrue(out.contains("input_player1_b_btn = \"${KeyEvent.KEYCODE_BUTTON_A}\""))
+        assertTrue(out.contains("input_player1_a_btn = \"nul\""))
+        assertTrue(out.contains("input_player1_l2_axis = \"+6\""))
+        assertTrue(out.contains("input_player1_r2_axis = \"+9\""))
+        assertTrue(out.contains("input_menu_toggle_btn = \"${KeyEvent.KEYCODE_BUTTON_MODE}\""))
+        assertTrue(out.contains("input_player1_up_btn = \"h0up\""))
+        assertTrue(out.contains("input_player1_l_x_plus_axis = \"+0\""))
+        assertTrue(out.contains("input_player1_r_y_minus_axis = \"-3\""))
     }
 
     @Test

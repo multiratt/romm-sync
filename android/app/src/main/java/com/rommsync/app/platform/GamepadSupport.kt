@@ -30,6 +30,7 @@ data class AndroidInputProfile(
     val buttonLayout: String = "auto", // "auto" | "xbox" | "nintendo"
     val overrideInGame: Boolean = false,
     val navMap: Map<String, Int> = emptyMap(), // action key -> KeyEvent.KEYCODE_* (-1 = cleared)
+    val navSources: Map<String, String> = emptyMap(), // action key -> "KeyEvent" | "Motion/LTRIGGER" | ...
 )
 
 data class NavActionSpec(
@@ -284,18 +285,18 @@ object GamepadSupport {
         else -> "AXIS_$axis"
     }
 
-    // Builds RetroArch Android input_player1_* lines (using Android KeyEvent integers) when Override In-Game Controls is ON.
+    // Builds RetroArch Android input_player1_* lines verified against RetroArch's
+    // input/drivers/android_input.c axis indices (0=X,1=Y,2=Z,3=RZ,4=HAT_X,5=HAT_Y,6=LTRIGGER,7=RTRIGGER,8=BRAKE,9=GAS)
+    // and RetroPad positional mapping (b=South, a=East, y=West, x=North).
     fun buildRetroArchAndroidInputLines(profile: AndroidInputProfile, layout: String): String {
         if (!profile.overrideInGame) return ""
-        val mapping = listOf(
-            "input_player1_a_btn" to "confirm",
-            "input_player1_b_btn" to "back",
-            "input_player1_x_btn" to "x",
-            "input_player1_y_btn" to "y",
+        val btnMapping = listOf(
+            "input_player1_b_btn" to "confirm",
+            "input_player1_a_btn" to "back",
+            "input_player1_y_btn" to "x",
+            "input_player1_x_btn" to "y",
             "input_player1_l_btn" to "l1",
             "input_player1_r_btn" to "r1",
-            "input_player1_l2_btn" to "l2",
-            "input_player1_r2_btn" to "r2",
             "input_player1_l3_btn" to "l3",
             "input_player1_r3_btn" to "r3",
             "input_player1_start_btn" to "start",
@@ -305,15 +306,59 @@ object GamepadSupport {
             "input_autodetect_enable = \"false\"",
             "input_player1_joypad_index = \"0\"",
         )
-        for ((raKey, actionKey) in mapping) {
+        for ((raKey, actionKey) in btnMapping) {
             val code = effectiveKeyCodeForAction(profile, actionKey, layout)
             val valStr = if (code > 0) code.toString() else "nul"
             out += "$raKey = \"$valStr\""
         }
-        out += "input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""
-        out += "input_player1_down_btn = \"${KeyEvent.KEYCODE_DPAD_DOWN}\""
-        out += "input_player1_left_btn = \"${KeyEvent.KEYCODE_DPAD_LEFT}\""
-        out += "input_player1_right_btn = \"${KeyEvent.KEYCODE_DPAD_RIGHT}\""
+
+        fun emitTrigger(slot: String, actionKey: String, defaultAxis: String, altAxis: String, altPrefix: String) {
+            val code = effectiveKeyCodeForAction(profile, actionKey, layout)
+            val src = profile.navSources[actionKey].orEmpty()
+            when {
+                code == CLEARED_KEYCODE -> {
+                    out += "input_player1_${slot}_btn = \"nul\""
+                    out += "input_player1_${slot}_axis = \"nul\""
+                }
+                src.startsWith(altPrefix) -> {
+                    out += "input_player1_${slot}_btn = \"nul\""
+                    out += "input_player1_${slot}_axis = \"$altAxis\""
+                }
+                src.startsWith("Motion/") || code == defaultKeyCodeForAction(actionKey, layout) -> {
+                    out += "input_player1_${slot}_btn = \"nul\""
+                    out += "input_player1_${slot}_axis = \"$defaultAxis\""
+                }
+                code > 0 -> {
+                    out += "input_player1_${slot}_btn = \"$code\""
+                    out += "input_player1_${slot}_axis = \"nul\""
+                }
+                else -> {
+                    out += "input_player1_${slot}_btn = \"nul\""
+                    out += "input_player1_${slot}_axis = \"$defaultAxis\""
+                }
+            }
+        }
+        emitTrigger("l2", "l2", "+6", "+8", "Motion/BRAKE")
+        emitTrigger("r2", "r2", "+7", "+9", "Motion/GAS")
+
+        val guideCode = effectiveKeyCodeForAction(profile, "guide", layout)
+        if (guideCode > 0) {
+            out += "input_menu_toggle_btn = \"$guideCode\""
+        }
+
+        // D-Pad hat & analog sticks (RetroArch android_input.c standard indices).
+        out += "input_player1_up_btn = \"h0up\""
+        out += "input_player1_down_btn = \"h0down\""
+        out += "input_player1_left_btn = \"h0left\""
+        out += "input_player1_right_btn = \"h0right\""
+        out += "input_player1_l_x_plus_axis = \"+0\""
+        out += "input_player1_l_x_minus_axis = \"-0\""
+        out += "input_player1_l_y_plus_axis = \"+1\""
+        out += "input_player1_l_y_minus_axis = \"-1\""
+        out += "input_player1_r_x_plus_axis = \"+2\""
+        out += "input_player1_r_x_minus_axis = \"-2\""
+        out += "input_player1_r_y_plus_axis = \"+3\""
+        out += "input_player1_r_y_minus_axis = \"-3\""
         return out.joinToString("\n")
     }
 

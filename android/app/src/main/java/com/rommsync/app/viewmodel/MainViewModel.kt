@@ -1002,7 +1002,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearNavBinding(actionKey: String) {
         updateEditingInputProfile { prof ->
-            prof.copy(navMap = prof.navMap + (actionKey to GamepadSupport.CLEARED_KEYCODE))
+            prof.copy(
+                navMap = prof.navMap + (actionKey to GamepadSupport.CLEARED_KEYCODE),
+                navSources = prof.navSources - actionKey,
+            )
         }
         logInputEvent("bind cleared action=$actionKey profile=\"${_state.value.editingInputProfileKey}\"")
         val label = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
@@ -1062,7 +1065,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return true
         }
-        val nextProf = prof.copy(navMap = prof.navMap + (actionKey to keyCode))
+        val nextProf = prof.copy(
+            navMap = prof.navMap + (actionKey to keyCode),
+            navSources = prof.navSources + (actionKey to source),
+        )
         val nextMap = cur.inputProfiles + (profKey to nextProf)
         saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
         val actionLabel = GamepadSupport.navActionSpecs.firstOrNull { it.key == actionKey }?.label ?: actionKey
