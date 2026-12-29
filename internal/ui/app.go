@@ -395,6 +395,7 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 		if p1Idx >= 0 && p1Idx < len(mappings) {
 			req.Player1SDLMapping = mappings[p1Idx]
 		}
+		req.Player1SwapAB = ResolveSwapAB(a.cfg.EffectiveInputProfile(names).ButtonLayout, a.cfg.DeviceName, names, mappings)
 	}
 	req.BeforeLaunch = func() {
 		if a.display != nil {

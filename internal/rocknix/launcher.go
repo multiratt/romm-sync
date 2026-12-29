@@ -78,6 +78,8 @@ type LaunchOptions struct {
 	Player1Index      int
 	Player1Name       string
 	Player1SDLMapping string
+	Player1NavMap     map[string]string
+	Player1SwapAB     bool
 	CustomMenuKeycode uint16
 	CustomHotkeys     map[string]HotkeyBinding
 	OnInGameMenu      InGameMenuFunc
@@ -194,7 +196,6 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 	if p1Index < 0 {
 		p1Index = 0
 	}
-	useSDLJoypad := false
 	if useDirectRA {
 		if prof.ID == platform.IDROCKNIX && fileExists("/usr/bin/setsettings.sh") {
 			ssCmd := exec.Command("/usr/bin/setsettings.sh",
@@ -210,11 +211,16 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 		appendPath := "/tmp/.retroarch.cfg"
 		hk := detectHotkeys()
 		autoconfigOK := opts.Player1Name == "" || HasExactJoypadAutoconfig(prof.JoypadDirs, opts.Player1Name)
-		useSDLJoypad = p1Index > 0 && !autoconfigOK && strings.TrimSpace(opts.Player1SDLMapping) != ""
+		explicitBinds := ""
+		// Emit exact RetroArch input_player1_* binds when an external controller lacks an exact
+		// udev autoconfig OR when the user customized NavMap bindings.
+		if strings.TrimSpace(opts.Player1SDLMapping) != "" && (!autoconfigOK || len(opts.Player1NavMap) > 0) {
+			explicitBinds = BuildRetroArchPlayer1Binds(opts.Player1SDLMapping, opts.Player1NavMap, opts.Player1SwapAB)
+		}
 		overrides := buildRetroArchAppendOverrides(opts.SaveStatesDir, opts.Platform, slotVal, autoLoadBool, autoSaveBool, hk, opts.OnInGameMenu != nil)
-		overrides = applyPlayer1Overrides(overrides, p1Index, useSDLJoypad)
-		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v sdl2Fallback=%v", p1Index, opts.Player1Name, autoconfigOK, useSDLJoypad)
-		if err := mergeRetroArchConfig(appendPath, overrides); err != nil {
+		overrides = applyPlayer1OverridesWithBinds(overrides, p1Index, explicitBinds)
+		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v explicitBinds=%v navKeys=%d", p1Index, opts.Player1Name, autoconfigOK, explicitBinds != "", len(opts.Player1NavMap))
+		if err := mergeRetroArchConfigCleanInput(appendPath, overrides); err != nil {
 			if staged {
 				restoreAutoBackup(autoFile, autoBak, hadAutoFile, autoImg, autoImgBak, hadAutoImg)
 			}
@@ -246,13 +252,7 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 			"--appendconfig", appendPath,
 			opts.RomPath,
 		)
-		if useSDLJoypad && strings.TrimSpace(opts.Player1SDLMapping) != "" {
-			envCfg := opts.Player1SDLMapping
-			if prev := os.Getenv("SDL_GAMECONTROLLERCONFIG"); prev != "" {
-				envCfg = prev + "\n" + envCfg
-			}
-			cmd.Env = append(os.Environ(), "SDL_GAMECONTROLLERCONFIG="+envCfg)
-		}
+
 		log.Printf("LaunchGame: rom=%q plat=%s core=%s bin=%s loadState=%q slot=%d autoLoad=%v autoSave=%v verbose=%v",
 			opts.RomPath, opts.Platform, opts.Core, filepath.Base(raBin), opts.LoadStatePath, slotVal, autoLoadBool, autoSaveBool, opts.VerboseLog)
 	} else {
@@ -1478,4 +1478,38 @@ func applyPlayer1Overrides(overrides string, p1Index int, useSDLJoypad bool) str
 		out = append(out, `input_joypad_driver = "sdl2"`, `input_autodetect_enable = "true"`)
 	}
 	return strings.Join(out, "\n")
+}
+
+func applyPlayer1OverridesWithBinds(overrides string, p1Index int, explicitBinds string) string {
+	if p1Index < 0 {
+		p1Index = 0
+	}
+	base := applyPlayer1Overrides(overrides, p1Index, false)
+	if strings.TrimSpace(explicitBinds) == "" {
+		return base + "\ninput_joypad_driver = \"udev\"\ninput_autodetect_enable = \"true\"\n"
+	}
+	// Use udev so SDL Linux button indices (b0, b1, ...) match evdev 1:1, and disable
+	// autoconfig override so our explicit player1 mapping is never clobbered.
+	return base + "\ninput_joypad_driver = \"udev\"\ninput_autodetect_enable = \"false\"\n" + explicitBinds
+}
+
+// mergeRetroArchConfigCleanInput merges overrides into path while stripping stale
+// input_joypad_driver / input_autodetect_enable / input_player1_* keys from prior sessions.
+func mergeRetroArchConfigCleanInput(path, overrides string) error {
+	if existing, err := os.ReadFile(path); err == nil {
+		var kept []string
+		for _, line := range strings.Split(string(existing), "\n") {
+			trim := strings.TrimSpace(line)
+			if k, _, ok := strings.Cut(trim, "="); ok {
+				key := strings.TrimSpace(k)
+				if key == "input_joypad_driver" || key == "input_autodetect_enable" ||
+					(strings.HasPrefix(key, "input_player1_") && key != "input_player1_analog_dpad_mode") {
+					continue
+				}
+			}
+			kept = append(kept, line)
+		}
+		_ = os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o644)
+	}
+	return mergeRetroArchConfig(path, overrides)
 }
