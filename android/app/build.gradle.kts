@@ -12,8 +12,8 @@ android {
         applicationId = "com.rommsync.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.8.2-android"
+        versionCode = 40
+        versionName = "0.8.3-android"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

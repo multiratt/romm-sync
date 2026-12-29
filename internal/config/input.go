@@ -37,10 +37,11 @@ func (b InputBinding) IsSet() bool {
 // InputProfile stores button layout, UI nav remapping, evdev hotkeys, and custom in-game menu layout
 // for either "default" (built-in handheld controls) or a named external USB/BT controller.
 type InputProfile struct {
-	ButtonLayout    string                  `json:"button_layout,omitempty"` // "auto" | "nintendo" | "xbox"
-	NavMap          map[string]string       `json:"nav_map,omitempty"`
-	Hotkeys         map[string]InputBinding `json:"hotkeys,omitempty"`
-	CustomMenuItems []string                `json:"custom_menu_items,omitempty"`
+	ButtonLayout           string                  `json:"button_layout,omitempty"` // "auto" | "nintendo" | "xbox"
+	OverrideInGameControls bool                    `json:"override_in_game_controls,omitempty"`
+	NavMap                 map[string]string       `json:"nav_map,omitempty"`
+	Hotkeys                map[string]InputBinding `json:"hotkeys,omitempty"`
+	CustomMenuItems        []string                `json:"custom_menu_items,omitempty"`
 }
 
 func DefaultInputProfile() InputProfile {
@@ -54,9 +55,10 @@ func DefaultInputProfile() InputProfile {
 
 func (p InputProfile) Normalized(fallbackLayout string, fallbackMenuCode int) InputProfile {
 	out := InputProfile{
-		ButtonLayout: p.ButtonLayout,
-		NavMap:       map[string]string{},
-		Hotkeys:      map[string]InputBinding{},
+		ButtonLayout:           p.ButtonLayout,
+		OverrideInGameControls: p.OverrideInGameControls,
+		NavMap:                 map[string]string{},
+		Hotkeys:                map[string]InputBinding{},
 	}
 	if out.ButtonLayout == "" {
 		out.ButtonLayout = fallbackLayout

@@ -77,9 +77,10 @@ type LaunchOptions struct {
 	InitialSession    SessionStateContext
 	Player1Index      int
 	Player1Name       string
-	Player1SDLMapping string
-	Player1NavMap     map[string]string
-	Player1SwapAB     bool
+	Player1SDLMapping     string
+	Player1NavMap         map[string]string
+	Player1OverrideInGame bool
+	Player1SwapAB         bool
 	CustomMenuKeycode uint16
 	CustomHotkeys     map[string]HotkeyBinding
 	OnInGameMenu      InGameMenuFunc
@@ -211,15 +212,14 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 		appendPath := "/tmp/.retroarch.cfg"
 		hk := detectHotkeys()
 		autoconfigOK := opts.Player1Name == "" || HasExactJoypadAutoconfig(prof.JoypadDirs, opts.Player1Name)
-		explicitBinds := ""
-		// Emit exact RetroArch input_player1_* binds when an external controller lacks an exact
-		// udev autoconfig OR when the user customized NavMap bindings.
-		if strings.TrimSpace(opts.Player1SDLMapping) != "" && (!autoconfigOK || len(opts.Player1NavMap) > 0) {
-			explicitBinds = BuildRetroArchPlayer1Binds(opts.Player1SDLMapping, opts.Player1NavMap, opts.Player1SwapAB)
-		}
+		explicitBinds := resolveExplicitPlayer1Binds(opts.Player1SDLMapping, autoconfigOK, opts.Player1OverrideInGame, opts.Player1NavMap, opts.Player1SwapAB)
 		overrides := buildRetroArchAppendOverrides(opts.SaveStatesDir, opts.Platform, slotVal, autoLoadBool, autoSaveBool, hk, opts.OnInGameMenu != nil)
 		overrides = applyPlayer1OverridesWithBinds(overrides, p1Index, explicitBinds)
-		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v explicitBinds=%v navKeys=%d", p1Index, opts.Player1Name, autoconfigOK, explicitBinds != "", len(opts.Player1NavMap))
+		biosModeLog := opts.BIOSModeOverride
+		if biosModeLog == "" && opts.DisableBIOS {
+			biosModeLog = "hle"
+		}
+		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v explicitBinds=%v inGameOverride=%v navKeys=%d biosMode=%q", p1Index, opts.Player1Name, autoconfigOK, explicitBinds != "", opts.Player1OverrideInGame, len(opts.Player1NavMap), biosModeLog)
 		if err := mergeRetroArchConfigCleanInput(appendPath, overrides); err != nil {
 			if staged {
 				restoreAutoBackup(autoFile, autoBak, hadAutoFile, autoImg, autoImgBak, hadAutoImg)
@@ -1022,12 +1022,15 @@ func buildRetroArchAppendOverrides(saveStatesDir, platform string, slot int, aut
 	}
 	menuToggle := hk.hotkeyBtn
 	menuToggleKey := "f1"
+	extraHotkeyGuards := ""
 	if inGameMenuEnabled {
 		// Prevent RetroArch from stealing M/F/F1 and from auto-writing .state.auto on Quit Game.
+		// Also clear legacy hotkey buttons that can collide with L2/R2/face buttons.
 		// RomM-Sync saves state explicitly on Save State and Save & Quit.
 		menuToggle = "nul"
 		menuToggleKey = "nul"
 		autoSaveStr = "false"
+		extraHotkeyGuards = "input_rewind_btn = \"nul\"\ninput_toggle_fast_forward_btn = \"nul\"\ninput_pause_toggle_btn = \"nul\"\ninput_fps_toggle_btn = \"nul\"\n"
 	}
 	stateDir := filepath.Join(saveStatesDir, platform)
 	return fmt.Sprintf(`savestate_directory = "%s"
@@ -1046,7 +1049,7 @@ input_menu_toggle_btn = "%s"
 input_exit_emulator_btn = "%s"
 input_save_state_btn = "%s"
 input_load_state_btn = "%s"
-input_menu_toggle_gamepad_combo = "0"
+%sinput_menu_toggle_gamepad_combo = "0"
 quit_on_close_content = "1"
 menu_show_quit_retroarch = "true"
 quick_menu_show_save_load_state = "true"
@@ -1054,7 +1057,7 @@ quick_menu_show_close_content = "true"
 quick_menu_show_options = "true"
 quick_menu_show_controls = "true"
 quit_press_twice = "false"
-`, stateDir, autoLoadStr, autoSaveStr, slot, hk.hotkeyBtn, menuToggleKey, menuToggle, hk.exitBtn, hk.saveBtn, hk.loadBtn)
+`, stateDir, autoLoadStr, autoSaveStr, slot, hk.hotkeyBtn, menuToggleKey, menuToggle, hk.exitBtn, hk.saveBtn, hk.loadBtn, extraHotkeyGuards)
 }
 
 func mergeRetroArchConfig(path, overrides string) error {
@@ -1478,6 +1481,21 @@ func applyPlayer1Overrides(overrides string, p1Index int, useSDLJoypad bool) str
 		out = append(out, `input_joypad_driver = "sdl2"`, `input_autodetect_enable = "true"`)
 	}
 	return strings.Join(out, "\n")
+}
+
+func resolveExplicitPlayer1Binds(sdlMapping string, autoconfigOK, overrideInGame bool, navMap map[string]string, swapAB bool) string {
+	if strings.TrimSpace(sdlMapping) == "" {
+		return ""
+	}
+	if overrideInGame {
+		return BuildRetroArchPlayer1Binds(sdlMapping, navMap, swapAB)
+	}
+	if !autoconfigOK {
+		// External controller lacks an exact udev autoconfig: emit standard SDL->udev mapping
+		// without mixing UI NavMap bindings into in-game buttons.
+		return BuildRetroArchPlayer1Binds(sdlMapping, nil, swapAB)
+	}
+	return ""
 }
 
 func applyPlayer1OverridesWithBinds(overrides string, p1Index int, explicitBinds string) string {

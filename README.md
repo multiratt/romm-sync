@@ -89,7 +89,7 @@ UPDATE_REPO=owner/romm-sync make build-android-core build-android-apk
 ```
 
 Environment variables supported by `Makefile`:
-- `APP_VERSION` (default `0.8.2`)
+- `APP_VERSION` (default `0.8.3`)
 - `UPDATE_REPO` (`owner/repo` for GitHub Releases in-app updates)
 - `ANDROID_HOME` (default `$(HOME)/Android/Sdk`)
 - `ANDROID_NDK_HOME` (auto-detected under `$(ANDROID_HOME)/ndk/`)

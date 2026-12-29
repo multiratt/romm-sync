@@ -100,10 +100,11 @@ type inputScreenState struct {
 
 func cloneInputProfile(p config.InputProfile) config.InputProfile {
 	out := config.InputProfile{
-		ButtonLayout:    p.ButtonLayout,
-		NavMap:          make(map[string]string, len(p.NavMap)),
-		Hotkeys:         make(map[string]config.InputBinding, len(p.Hotkeys)),
-		CustomMenuItems: append([]string(nil), p.CustomMenuItems...),
+		ButtonLayout:           p.ButtonLayout,
+		OverrideInGameControls: p.OverrideInGameControls,
+		NavMap:                 make(map[string]string, len(p.NavMap)),
+		Hotkeys:                make(map[string]config.InputBinding, len(p.Hotkeys)),
+		CustomMenuItems:        append([]string(nil), p.CustomMenuItems...),
 	}
 	for k, v := range p.NavMap {
 		out.NavMap[k] = v
@@ -354,7 +355,7 @@ func (a *App) inputMenuItemCount(prof config.InputProfile) int {
 	}
 	switch a.inputUI.tab {
 	case 0:
-		return 7
+		return 8
 	case 1:
 		return len(inputNavSpecs)
 	case 2:
@@ -564,13 +565,16 @@ func (a *App) handleInputControls(act Action) {
 					s.draftActiveMode = ""
 				}
 				s.dirty = true
-			case 4: // Save Changes
+			case 4: // toggle override in-game controls
+				s.draft.OverrideInGameControls = !s.draft.OverrideInGameControls
+				s.dirty = true
+			case 5: // Save Changes
 				a.saveDraftInputProfile()
-			case 5: // Test Input
+			case 6: // Test Input
 				s.testingInput = true
 				s.lastTestText = "Press any button (B twice / Esc to exit)"
 				s.lastTestAt = time.Now()
-			case 6: // Reset profile draft
+			case 7: // Reset profile draft
 				s.draft = cloneInputProfile(config.DefaultInputProfile())
 				s.dirty = true
 				a.showToast("Profile reset (press Start to save)", colWarn, 2*time.Second)
@@ -668,11 +672,18 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 			saveVal = "UNSAVED"
 			saveCol = colWarn
 		}
+		overrideText := "OFF (Autoconfig)"
+		overrideCol := colMuted
+		if prof.OverrideInGameControls {
+			overrideText = "ON (Nav Map)"
+			overrideCol = colWarn
+		}
 		rows = []row{
 			{"Active Profile", s.editingKey, colAccent},
 			{"Button Layout", strings.ToUpper(prof.ButtonLayout), colText},
 			{"Game P1 Controller", p1Text, colAccent},
 			{"Profile Selection", modeText, colText},
+			{"Override In-Game Controls", overrideText, overrideCol},
 			{saveLabel, saveVal, saveCol},
 			{"Test Input", "Live Readout", colSuccess},
 			{"Reset Profile Defaults", "Reset", colWarn},
@@ -719,6 +730,11 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 	}
 
 	listTop := 92
+	if s.tab == 1 {
+		note := "UI menus only. Enable 'Override In-Game Controls' in Profile to apply in games."
+		c.DrawTextClipped(18, 99, c.W-36, note, 10.2, false, colMuted)
+		listTop = 108
+	}
 	rowH := 36
 	visible := maxInt(4, (c.H-listTop-44)/(rowH+5))
 	if s.cursor < s.scroll {
