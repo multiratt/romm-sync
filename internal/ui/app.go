@@ -65,6 +65,7 @@ const (
 	ScreenConflicts
 	ScreenSettings
 	ScreenBIOSCompat
+	ScreenInputControls
 )
 
 type compatLaunchModal struct {
@@ -145,6 +146,7 @@ type App struct {
 	saves    *savesState
 	conflict *conflictState
 	settings *settingsState
+	inputUI  *inputScreenState
 	bios     *biosState
 
 	// Shared modals
@@ -232,9 +234,15 @@ func (a *App) refreshInputLayout() {
 		names = a.display.ControllerNames
 		mappings = a.display.ControllerMappings
 	}
-	swap := ResolveSwapAB(a.cfg.ButtonLayout, a.cfg.DeviceName, names, mappings)
+	prof := a.cfg.EffectiveInputProfile(names)
+	layoutMode := prof.ButtonLayout
+	if layoutMode == "" {
+		layoutMode = a.cfg.ButtonLayout
+	}
+	swap := ResolveSwapAB(layoutMode, a.cfg.DeviceName, names, mappings)
 	a.input.SwapAB = swap
-	log.Printf("Input layout: mode=%s model=%q swapAB=%v controllers=%v", a.cfg.ButtonLayout, a.cfg.DeviceName, swap, names)
+	a.input.NavMap = prof.NavMap
+	log.Printf("Input layout: profile=%s mode=%s model=%q swapAB=%v navBinds=%d controllers=%v", a.cfg.EffectiveProfileKey(names), layoutMode, a.cfg.DeviceName, swap, len(prof.NavMap), names)
 }
 
 func (a *App) Run() error {
@@ -349,9 +357,15 @@ func (a *App) processSDLEvent(ev sdl2.Event, now uint32) {
 	switch ev.Type {
 	case sdl2.WINDOWEVENT:
 		a.dirty = true
-	case sdl2.CONTROLLERDEVICEADDED, sdl2.CONTROLLERDEVICEREMOVED:
+	case sdl2.CONTROLLERDEVICEADDED, sdl2.CONTROLLERDEVICEREMOVED, sdl2.JOYDEVICEADDED, sdl2.JOYDEVICEREMOVED:
 		a.display.OpenAllControllers()
 		a.refreshInputLayout()
+		a.dirty = true
+		return
+	}
+	if a.screen == ScreenInputControls && a.interceptInputControlsSDLEvent(ev) {
+		a.dirty = true
+		return
 	}
 	hasGC := a.display != nil && len(a.display.Controllers) > 0
 	act := a.input.MapEvent(ev, now, hasGC)
@@ -960,6 +974,8 @@ func (a *App) handleAction(act Action) {
 		a.handleSettings(act)
 	case ScreenBIOSCompat:
 		a.handleBIOSCompat(act)
+	case ScreenInputControls:
+		a.handleInputControls(act)
 	}
 }
 
@@ -1201,6 +1217,8 @@ func (a *App) render() {
 		a.renderSettings(c)
 	case ScreenBIOSCompat:
 		a.renderBIOSCompat(c)
+	case ScreenInputControls:
+		a.renderInputControls(c)
 	}
 
 	if a.deleteModal != nil {

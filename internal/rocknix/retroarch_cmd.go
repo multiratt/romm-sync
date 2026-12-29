@@ -207,3 +207,7 @@ func (r *RetroArchUDP) SaveState() error  { return r.Send("SAVE_STATE") }
 func (r *RetroArchUDP) LoadState() error  { return r.Send("LOAD_STATE") }
 func (r *RetroArchUDP) MenuToggle() error { return r.Send("MENU_TOGGLE") }
 func (r *RetroArchUDP) Quit() error       { return r.Send("QUIT") }
+
+func (r *RetroArchUDP) FastForwardToggle() error { return r.Send("FAST_FORWARD") }
+func (r *RetroArchUDP) Screenshot() error        { return r.Send("SCREENSHOT") }
+func (r *RetroArchUDP) Rewind() error            { return r.Send("REWIND") }

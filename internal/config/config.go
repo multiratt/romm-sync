@@ -54,9 +54,11 @@ type Config struct {
 	ShowHeaderClock     bool   `json:"show_header_clock"`
 	ShowHeaderBattery   bool   `json:"show_header_battery"`
 	HomeLayout            string `json:"home_layout"`         // "grid" | "list"
-	ButtonLayout          string `json:"button_layout"`       // "auto" | "nintendo" | "xbox"
-	BIOSSyncMode          string `json:"bios_sync_mode"`      // "2way" | "download" | "off"
-	CustomMenuKeycode     int    `json:"custom_menu_keycode"` // 0 = Auto all special keys
+	ButtonLayout          string                  `json:"button_layout"`       // "auto" | "nintendo" | "xbox"
+	BIOSSyncMode          string                  `json:"bios_sync_mode"`      // "2way" | "download" | "off"
+	CustomMenuKeycode     int                     `json:"custom_menu_keycode"` // 0 = Auto all special keys
+	ActiveInputProfile    string                  `json:"active_input_profile,omitempty"`
+	InputProfiles         map[string]InputProfile `json:"input_profiles,omitempty"`
 	LogMaxSizeKB        int    `json:"log_max_size_kb"`     // 512 | 1024 | 2048 | 4096 | 8192
 	LogLevel            string `json:"log_level"`           // "normal" | "verbose"
 	AutoCheckUpdates     bool   `json:"auto_check_updates"`
@@ -248,6 +250,9 @@ func (c *Config) normalize() {
 	}
 	if c.PlatformOverrides == nil {
 		c.PlatformOverrides = map[string]string{}
+	}
+	if c.InputProfiles == nil {
+		c.InputProfiles = map[string]InputProfile{}
 	}
 	if c.CoreOverrides == nil {
 		c.CoreOverrides = map[string]string{}

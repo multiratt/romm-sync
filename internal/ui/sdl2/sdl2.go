@@ -45,6 +45,8 @@ const (
 	JOYHATMOTION            uint32 = 0x602
 	JOYBUTTONDOWN           uint32 = 0x603
 	JOYBUTTONUP             uint32 = 0x604
+	JOYDEVICEADDED          uint32 = 0x605
+	JOYDEVICEREMOVED        uint32 = 0x606
 	CONTROLLERAXISMOTION    uint32 = 0x650
 	CONTROLLERBUTTONDOWN    uint32 = 0x651
 	CONTROLLERBUTTONUP      uint32 = 0x652
@@ -75,8 +77,10 @@ const (
 	CONTROLLER_BUTTON_DPAD_RIGHT    uint8 = 14
 
 	// SDL_GameControllerAxis values
-	CONTROLLER_AXIS_LEFTX uint8 = 0
-	CONTROLLER_AXIS_LEFTY uint8 = 1
+	CONTROLLER_AXIS_LEFTX        uint8 = 0
+	CONTROLLER_AXIS_LEFTY        uint8 = 1
+	CONTROLLER_AXIS_TRIGGERLEFT  uint8 = 4
+	CONTROLLER_AXIS_TRIGGERRIGHT uint8 = 5
 
 	// SDL_Keycode values
 	K_RETURN    int32 = '\r'
@@ -366,7 +370,7 @@ func decodeEvent(raw []byte) Event {
 		ev.Which = int32(binary.LittleEndian.Uint32(raw[8:12]))
 		ev.Axis = raw[12]
 		ev.Value = int16(binary.LittleEndian.Uint16(raw[16:18]))
-	case CONTROLLERDEVICEADDED, CONTROLLERDEVICEREMOVED:
+	case CONTROLLERDEVICEADDED, CONTROLLERDEVICEREMOVED, JOYDEVICEADDED, JOYDEVICEREMOVED:
 		ev.Which = int32(binary.LittleEndian.Uint32(raw[8:12]))
 	}
 	return ev

@@ -20,6 +20,10 @@ const (
 	ActionY       // Y (Filter / Refresh)
 	ActionL1      // L1
 	ActionR1      // R1
+	ActionL2      // L2
+	ActionR2      // R2
+	ActionL3      // L3
+	ActionR3      // R3
 	ActionStart   // Start
 	ActionSelect  // Select
 	ActionGuide   // M / Guide / Menu
@@ -28,12 +32,15 @@ const (
 
 type InputMapper struct {
 	SwapAB      bool
+	NavMap      map[string]string
 	heldAction  Action
 	heldSinceMS uint32
 	lastRepMS   uint32
 	lastHat     uint8
 	axisXState  int // -1, 0, 1
 	axisYState  int // -1, 0, 1
+	trigLHeld   bool
+	trigRHeld   bool
 }
 
 // isPositionalMapping detects SDL gamecontroller mappings that bind
@@ -120,14 +127,14 @@ func (m *InputMapper) MapEvent(ev sdl2.Event, nowMS uint32, hasGameController bo
 		}
 
 	case sdl2.CONTROLLERBUTTONDOWN:
-		act := mapControllerButton(ev.Button, m.SwapAB)
+		act := mapTokenWithNavMap(SDLControllerButtonToken(ev.Button), m.SwapAB, m.NavMap, true)
 		if act != ActionNone {
 			m.trackHold(act, nowMS)
 		}
 		return act
 
 	case sdl2.CONTROLLERBUTTONUP:
-		if m.heldAction == mapControllerButton(ev.Button, m.SwapAB) {
+		if m.heldAction == mapTokenWithNavMap(SDLControllerButtonToken(ev.Button), m.SwapAB, m.NavMap, true) {
 			m.heldAction = ActionNone
 		}
 
@@ -160,7 +167,7 @@ func (m *InputMapper) MapEvent(ev sdl2.Event, nowMS uint32, hasGameController bo
 		if hasGameController {
 			return ActionNone
 		}
-		act := mapRawJoyButton(ev.Button)
+		act := mapTokenWithNavMap(RawJoyButtonToken(ev.Button), false, m.NavMap, false)
 		if act != ActionNone {
 			m.trackHold(act, nowMS)
 		}
@@ -170,7 +177,7 @@ func (m *InputMapper) MapEvent(ev sdl2.Event, nowMS uint32, hasGameController bo
 		if hasGameController {
 			return ActionNone
 		}
-		if m.heldAction == mapRawJoyButton(ev.Button) {
+		if m.heldAction == mapTokenWithNavMap(RawJoyButtonToken(ev.Button), false, m.NavMap, false) {
 			m.heldAction = ActionNone
 		}
 
@@ -212,6 +219,22 @@ func (m *InputMapper) MapEvent(ev sdl2.Event, nowMS uint32, hasGameController bo
 				} else if m.heldAction == ActionLeft || m.heldAction == ActionRight {
 					m.heldAction = ActionNone
 				}
+			}
+		} else if ev.Axis == sdl2.CONTROLLER_AXIS_TRIGGERLEFT {
+			pressed := ev.Value > 16000
+			if pressed && !m.trigLHeld {
+				m.trigLHeld = true
+				return mapTokenWithNavMap("l2", m.SwapAB, m.NavMap, true)
+			} else if !pressed {
+				m.trigLHeld = false
+			}
+		} else if ev.Axis == sdl2.CONTROLLER_AXIS_TRIGGERRIGHT {
+			pressed := ev.Value > 16000
+			if pressed && !m.trigRHeld {
+				m.trigRHeld = true
+				return mapTokenWithNavMap("r2", m.SwapAB, m.NavMap, true)
+			} else if !pressed {
+				m.trigRHeld = false
 			}
 		}
 	}
@@ -329,6 +352,240 @@ func mapRawJoyButton(btn uint8) Action {
 		return ActionSelect
 	case 7:
 		return ActionStart
+	}
+	return ActionNone
+}
+
+func SDLControllerButtonToken(btn uint8) string {
+	switch btn {
+	case sdl2.CONTROLLER_BUTTON_A:
+		return "a"
+	case sdl2.CONTROLLER_BUTTON_B:
+		return "b"
+	case sdl2.CONTROLLER_BUTTON_X:
+		return "x"
+	case sdl2.CONTROLLER_BUTTON_Y:
+		return "y"
+	case sdl2.CONTROLLER_BUTTON_LEFTSHOULDER:
+		return "l1"
+	case sdl2.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		return "r1"
+	case sdl2.CONTROLLER_BUTTON_LEFTSTICK:
+		return "l3"
+	case sdl2.CONTROLLER_BUTTON_RIGHTSTICK:
+		return "r3"
+	case sdl2.CONTROLLER_BUTTON_START:
+		return "start"
+	case sdl2.CONTROLLER_BUTTON_BACK:
+		return "select"
+	case sdl2.CONTROLLER_BUTTON_GUIDE:
+		return "guide"
+	case sdl2.CONTROLLER_BUTTON_DPAD_UP:
+		return "dpup"
+	case sdl2.CONTROLLER_BUTTON_DPAD_DOWN:
+		return "dpdown"
+	case sdl2.CONTROLLER_BUTTON_DPAD_LEFT:
+		return "dpleft"
+	case sdl2.CONTROLLER_BUTTON_DPAD_RIGHT:
+		return "dpright"
+	default:
+		return ""
+	}
+}
+
+func RawJoyButtonToken(btn uint8) string {
+	switch btn {
+	case 0:
+		return "a"
+	case 1:
+		return "b"
+	case 2:
+		return "y"
+	case 3:
+		return "x"
+	case 4:
+		return "l1"
+	case 5:
+		return "r1"
+	case 6:
+		return "select"
+	case 7:
+		return "start"
+	case 8:
+		return "guide"
+	case 9:
+		return "l3"
+	case 10:
+		return "r3"
+	case 11:
+		return "l2"
+	case 12:
+		return "r2"
+	default:
+		return ""
+	}
+}
+
+func TokenToLabel(tok string) string {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "", "auto":
+		return "Auto"
+	case "a":
+		return "A / South"
+	case "b":
+		return "B / East"
+	case "x":
+		return "X / North"
+	case "y":
+		return "Y / West"
+	case "l1":
+		return "L1"
+	case "r1":
+		return "R1"
+	case "l2":
+		return "L2"
+	case "r2":
+		return "R2"
+	case "l3":
+		return "L3"
+	case "r3":
+		return "R3"
+	case "start":
+		return "Start"
+	case "select":
+		return "Select"
+	case "guide":
+		return "Guide / M"
+	case "dpup":
+		return "D-Pad Up"
+	case "dpdown":
+		return "D-Pad Down"
+	case "dpleft":
+		return "D-Pad Left"
+	case "dpright":
+		return "D-Pad Right"
+	default:
+		return strings.ToUpper(tok)
+	}
+}
+
+func actionKeyToAction(k string) Action {
+	switch k {
+	case "confirm":
+		return ActionConfirm
+	case "back":
+		return ActionBack
+	case "x":
+		return ActionX
+	case "y":
+		return ActionY
+	case "l1":
+		return ActionL1
+	case "r1":
+		return ActionR1
+	case "l2":
+		return ActionL2
+	case "r2":
+		return ActionR2
+	case "l3":
+		return ActionL3
+	case "r3":
+		return ActionR3
+	case "start":
+		return ActionStart
+	case "select":
+		return ActionSelect
+	case "guide":
+		return ActionGuide
+	default:
+		return ActionNone
+	}
+}
+
+func mapTokenWithNavMap(tok string, swapAB bool, navMap map[string]string, isGameController bool) Action {
+	if tok == "" {
+		return ActionNone
+	}
+	if len(navMap) > 0 {
+		// Deterministic priority check so custom bindings override defaults cleanly.
+		for _, ak := range []string{"confirm", "back", "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "guide"} {
+			if bound := strings.ToLower(strings.TrimSpace(navMap[ak])); bound != "" && bound == tok {
+				return actionKeyToAction(ak)
+			}
+		}
+	}
+	if isGameController {
+		switch tok {
+		case "dpup":
+			return ActionUp
+		case "dpdown":
+			return ActionDown
+		case "dpleft":
+			return ActionLeft
+		case "dpright":
+			return ActionRight
+		case "a":
+			if swapAB {
+				return ActionBack
+			}
+			return ActionConfirm
+		case "b":
+			if swapAB {
+				return ActionConfirm
+			}
+			return ActionBack
+		case "x":
+			return ActionX
+		case "y":
+			return ActionY
+		case "l1":
+			return ActionL1
+		case "r1":
+			return ActionR1
+		case "l2":
+			return ActionL2
+		case "r2":
+			return ActionR2
+		case "l3":
+			return ActionL3
+		case "r3":
+			return ActionR3
+		case "start":
+			return ActionStart
+		case "select":
+			return ActionSelect
+		case "guide":
+			return ActionGuide
+		}
+		return ActionNone
+	}
+	switch tok {
+	case "a":
+		return ActionConfirm
+	case "b":
+		return ActionBack
+	case "x":
+		return ActionX
+	case "y":
+		return ActionY
+	case "l1":
+		return ActionL1
+	case "r1":
+		return ActionR1
+	case "l2":
+		return ActionL2
+	case "r2":
+		return ActionR2
+	case "l3":
+		return ActionL3
+	case "r3":
+		return ActionR3
+	case "select":
+		return ActionSelect
+	case "start":
+		return ActionStart
+	case "guide":
+		return ActionGuide
 	}
 	return ActionNone
 }

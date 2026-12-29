@@ -45,7 +45,7 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 	loadingStates := false
 	statusMsg := ""
 	thumbDir := filepath.Join(a.cfg.CacheDir(), "state_thumbs", fmt.Sprintf("%d", rom.ID))
-	input := InputMapper{SwapAB: a.input.SwapAB}
+	input := InputMapper{SwapAB: a.input.SwapAB, NavMap: a.input.NavMap}
 	isOnline := a.mgr.IsOnline()
 	onlineCh := make(chan bool, 1)
 	if a.cfg.IsConfigured() {
@@ -72,7 +72,9 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 	// 4. Save & Quit (saves back to loaded state/slot unless changed)
 	// 5. RetroArch Settings
 	// 6. Quit Game (confirm)
-	const itemCount = 6
+	activeProf := a.cfg.EffectiveInputProfile(a.connectedControllerNames())
+	menuItems := activeProf.CustomMenuItems
+	itemCount := len(menuItems)
 
 	cycleSlot := func(delta int) {
 		// Cycle order: Auto (-1) -> 0 -> 1 -> ... -> 9 -> Auto (-1)
@@ -314,23 +316,36 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 		c.DrawText(cx+20, cy+26, "RomM-Sync Menu", 15, true, colAccent)
 
 		type menuRow struct {
+			id    string
 			label string
 			right string
 			col   color.RGBA
 		}
-		quitLabel := "Quit Game"
-		if confirmQuit {
-			quitLabel = "Press A Again to Quit Game"
-		}
 		targetLabel := formatTarget()
-		quitHint := "No Sync"
-		rows := []menuRow{
-			{"Resume Game", menuBtnLabel + " / B", colSuccess},
-			{"Save State", targetLabel, colAccent},
-			{"Load State", "Local / Server", colText},
-			{"RetroArch Settings", "Shaders / Keys", colText},
-			{"Save & Quit", targetLabel, colWarn},
-			{quitLabel, quitHint, colDanger},
+		var rows []menuRow
+		for _, id := range menuItems {
+			switch id {
+			case "resume":
+				rows = append(rows, menuRow{id, "Resume Game", menuBtnLabel + " / B", colSuccess})
+			case "save_state":
+				rows = append(rows, menuRow{id, "Save State", targetLabel, colAccent})
+			case "load_state":
+				rows = append(rows, menuRow{id, "Load State", "Local / Server", colText})
+			case "fast_forward":
+				rows = append(rows, menuRow{id, "Fast Forward", "Toggle", colAccent})
+			case "screenshot":
+				rows = append(rows, menuRow{id, "Screenshot", "Capture", colText})
+			case "retroarch_menu":
+				rows = append(rows, menuRow{id, "RetroArch Settings", "Shaders / Keys", colText})
+			case "save_and_quit":
+				rows = append(rows, menuRow{id, "Save & Quit", targetLabel, colWarn})
+			case "quit":
+				quitLabel := "Quit Game"
+				if confirmQuit {
+					quitLabel = "Press A Again to Quit Game"
+				}
+				rows = append(rows, menuRow{id, quitLabel, "No Sync", colDanger})
+			}
 		}
 
 		for i, r := range rows {
@@ -345,7 +360,7 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 				c.StrokeRoundRect(cx+16, y, cardW-32, itemH, 8, colAccent)
 			}
 			fg := colText
-			if i == 5 && confirmQuit {
+			if r.id == "quit" && confirmQuit {
 				fg = colDanger
 			}
 			c.DrawText(cx+32, y+26, r.label, 14.5, true, fg)
@@ -376,10 +391,12 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 		ev, ok := disp.Lib.WaitEventTimeout(33)
 		var act Action
 		if ok {
-			if ev.Type == sdl2.CONTROLLERDEVICEADDED || ev.Type == sdl2.CONTROLLERDEVICEREMOVED {
+			if ev.Type == sdl2.CONTROLLERDEVICEADDED || ev.Type == sdl2.CONTROLLERDEVICEREMOVED || ev.Type == sdl2.JOYDEVICEADDED || ev.Type == sdl2.JOYDEVICEREMOVED {
 				disp.OpenAllControllers()
 				hasGC = len(disp.Controllers) > 0
-				input.SwapAB = ResolveSwapAB(a.cfg.ButtonLayout, a.cfg.DeviceName, disp.ControllerNames, disp.ControllerMappings)
+				prof := a.cfg.EffectiveInputProfile(disp.ControllerNames)
+				input.SwapAB = ResolveSwapAB(prof.ButtonLayout, a.cfg.DeviceName, disp.ControllerNames, disp.ControllerMappings)
+				input.NavMap = prof.NavMap
 			}
 			act = input.MapEvent(ev, now, hasGC)
 		} else {
@@ -519,37 +536,44 @@ func (a *App) showInGameMenu(rom store.Rom, platDir, core string, session rockni
 					}
 					confirmQuit = false
 				case ActionLeft:
-					if cursor == 1 || cursor == 4 {
+					if cursor >= 0 && cursor < len(menuItems) && (menuItems[cursor] == "save_state" || menuItems[cursor] == "save_and_quit") {
 						cycleSlot(-1)
 					}
 				case ActionRight:
-					if cursor == 1 || cursor == 4 {
+					if cursor >= 0 && cursor < len(menuItems) && (menuItems[cursor] == "save_state" || menuItems[cursor] == "save_and_quit") {
 						cycleSlot(1)
 					}
 				case ActionConfirm:
-					switch cursor {
-					case 0:
+					if cursor < 0 || cursor >= len(menuItems) {
+						break
+					}
+					switch menuItems[cursor] {
+					case "resume":
 						return rocknix.InGameChoice{Action: rocknix.InGameResume}
-					case 1:
+					case "save_state":
 						return rocknix.InGameChoice{
 							Action:          rocknix.InGameSaveState,
 							StateSlot:       targetSlot,
 							UserChangedSlot: userChanged,
 						}
-					case 2:
+					case "load_state":
 						loadMode = true
 						renderOverlay()
 						_ = disp.Present(a.canvas.Img)
 						fetchStates()
-					case 3:
+					case "fast_forward":
+						return rocknix.InGameChoice{Action: rocknix.InGameFastForward}
+					case "screenshot":
+						return rocknix.InGameChoice{Action: rocknix.InGameScreenshot}
+					case "retroarch_menu":
 						return rocknix.InGameChoice{Action: rocknix.InGameRetroArchMenu}
-					case 4:
+					case "save_and_quit":
 						return rocknix.InGameChoice{
 							Action:          rocknix.InGameSaveAndQuit,
 							StateSlot:       targetSlot,
 							UserChangedSlot: userChanged,
 						}
-					case 5:
+					case "quit":
 						if confirmQuit {
 							return rocknix.InGameChoice{Action: rocknix.InGameQuit}
 						}

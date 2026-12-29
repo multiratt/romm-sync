@@ -61,6 +61,7 @@ const (
 	btnDPadRight uint16 = 547
 
 	inputEventSize64 = 24
+	inputEventSize32 = 16
 
 	selectAliasWindow = 40 * time.Millisecond
 	modeDeferDelay    = 35 * time.Millisecond
@@ -73,7 +74,8 @@ type evdevEvent struct {
 	Value int32
 }
 
-func decodeInputEvent(b []byte) (evdevEvent, bool) {
+// DecodeInputEvent24 decodes a 64-bit Linux struct input_event (24 bytes).
+func DecodeInputEvent24(b []byte) (evdevEvent, bool) {
 	if len(b) < inputEventSize64 {
 		return evdevEvent{}, false
 	}
@@ -81,6 +83,18 @@ func decodeInputEvent(b []byte) (evdevEvent, bool) {
 		Type:  binary.LittleEndian.Uint16(b[16:18]),
 		Code:  binary.LittleEndian.Uint16(b[18:20]),
 		Value: int32(binary.LittleEndian.Uint32(b[20:24])),
+	}, true
+}
+
+// DecodeInputEvent16 decodes a 32-bit Linux struct input_event (16 bytes, e.g. ARMv7).
+func DecodeInputEvent16(b []byte) (evdevEvent, bool) {
+	if len(b) < inputEventSize32 {
+		return evdevEvent{}, false
+	}
+	return evdevEvent{
+		Type:  binary.LittleEndian.Uint16(b[8:10]),
+		Code:  binary.LittleEndian.Uint16(b[10:12]),
+		Value: int32(binary.LittleEndian.Uint32(b[12:16])),
 	}, true
 }
 
@@ -125,6 +139,38 @@ func KeyCodeName(code uint16) string {
 		return "BTN_TASK"
 	case btnMode:
 		return "M / Guide"
+	case btnSouth:
+		return "South (A/B)"
+	case btnEast:
+		return "East (B/A)"
+	case btnNorth:
+		return "North (X/Y)"
+	case btnWest:
+		return "West (Y/X)"
+	case btnTL:
+		return "L1"
+	case btnTR:
+		return "R1"
+	case btnTL2:
+		return "L2"
+	case btnTR2:
+		return "R2"
+	case btnSelect:
+		return "Select"
+	case btnStart:
+		return "Start"
+	case btnThumbL:
+		return "L3"
+	case btnThumbR:
+		return "R3"
+	case btnDPadUp:
+		return "D-Pad Up"
+	case btnDPadDown:
+		return "D-Pad Down"
+	case btnDPadLeft:
+		return "D-Pad Left"
+	case btnDPadRight:
+		return "D-Pad Right"
 	default:
 		if code >= keyF15 && code <= keyF24 {
 			return fmt.Sprintf("F%d", 15+int(code-keyF15))
@@ -385,7 +431,7 @@ func WatchMenuTriggerWithCustom(ctx context.Context, paths []string, paused *ato
 		wg.Add(1)
 		go func(dev *os.File) {
 			defer wg.Done()
-			var buf [inputEventSize64]byte
+			var buf [inputEventSize]byte
 			for {
 				if _, err := io.ReadFull(dev, buf[:]); err != nil {
 					return
@@ -484,7 +530,7 @@ func CaptureSpecialKey(ctx context.Context, paths []string) (uint16, error) {
 		wg.Add(1)
 		go func(dev *os.File) {
 			defer wg.Done()
-			var buf [inputEventSize64]byte
+			var buf [inputEventSize]byte
 			for {
 				if _, err := io.ReadFull(dev, buf[:]); err != nil {
 					return
@@ -529,5 +575,216 @@ func CaptureSpecialKey(ctx context.Context, paths []string) (uint16, error) {
 		cancel()
 		closeAll()
 		return 0, ctx.Err()
+	}
+}
+
+// HotkeyBinding represents an evdev single keycode or modifier+keycode combo.
+type HotkeyBinding struct {
+	Code     uint16
+	Modifier uint16
+}
+
+func HotkeyBindingLabel(b HotkeyBinding) string {
+	if b.Code == 0 {
+		return "Auto / Off"
+	}
+	if b.Modifier != 0 {
+		return KeyCodeName(b.Modifier) + " + " + KeyCodeName(b.Code)
+	}
+	return KeyCodeName(b.Code)
+}
+
+type hotkeyWatcherState struct {
+	bindings map[string]HotkeyBinding
+	held     map[uint16]bool
+	lastFire map[string]time.Time
+}
+
+func newHotkeyWatcherState(bindings map[string]HotkeyBinding) *hotkeyWatcherState {
+	cp := make(map[string]HotkeyBinding, len(bindings))
+	for k, v := range bindings {
+		if v.Code != 0 && k != "open_menu" && k != "hotkey_enable" {
+			cp[k] = v
+		}
+	}
+	return &hotkeyWatcherState{
+		bindings: cp,
+		held:     map[uint16]bool{},
+		lastFire: map[string]time.Time{},
+	}
+}
+
+func (s *hotkeyWatcherState) feed(ev evdevEvent, now time.Time) string {
+	if ev.Type != evKey || len(s.bindings) == 0 {
+		return ""
+	}
+	if ev.Value == 0 {
+		delete(s.held, ev.Code)
+		return ""
+	}
+	if ev.Value == 2 {
+		return ""
+	}
+	// ev.Value == 1 (key down)
+	s.held[ev.Code] = true
+	// Check combos first so Mod+Btn wins over a bare Btn binding.
+	for action, b := range s.bindings {
+		if b.Modifier != 0 && ev.Code == b.Code && s.held[b.Modifier] {
+			if now.Sub(s.lastFire[action]) >= triggerDebounce {
+				s.lastFire[action] = now
+				return action
+			}
+			return ""
+		}
+	}
+	for action, b := range s.bindings {
+		if b.Modifier == 0 && ev.Code == b.Code {
+			if now.Sub(s.lastFire[action]) >= triggerDebounce {
+				s.lastFire[action] = now
+				return action
+			}
+		}
+	}
+	return ""
+}
+
+// WatchHotkeys watches evdev devices for both the in-game menu trigger and custom single-key/combo hotkeys.
+func WatchHotkeys(ctx context.Context, paths []string, paused *atomic.Bool, customMenuCode uint16, bindings map[string]HotkeyBinding, menuCh chan<- struct{}, hotkeyCh chan<- string) {
+	WatchMenuTriggerWithCustom(ctx, paths, paused, customMenuCode, menuCh)
+	if hotkeyCh == nil || len(paths) == 0 {
+		return
+	}
+	st := newHotkeyWatcherState(bindings)
+	if len(st.bindings) == 0 {
+		return
+	}
+	var mu sync.Mutex
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		go func(dev *os.File) {
+			defer dev.Close()
+			go func() {
+				<-ctx.Done()
+				_ = dev.Close()
+			}()
+			var buf [inputEventSize]byte
+			for {
+				if _, err := io.ReadFull(dev, buf[:]); err != nil {
+					return
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if paused != nil && paused.Load() {
+					continue
+				}
+				ev, ok := decodeInputEvent(buf[:])
+				if !ok {
+					continue
+				}
+				mu.Lock()
+				action := st.feed(ev, time.Now())
+				mu.Unlock()
+				if action != "" {
+					select {
+					case hotkeyCh <- action:
+					default:
+					}
+				}
+			}
+		}(f)
+	}
+}
+
+// CaptureBinding listens on evdev devices and returns either a single key/button
+// (pressed and released alone) or a Modifier+Code combo (first button held while pressing second).
+func CaptureBinding(ctx context.Context, paths []string) (HotkeyBinding, error) {
+	if len(paths) == 0 {
+		return HotkeyBinding{}, errors.New("no input devices found")
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	resCh := make(chan HotkeyBinding, 1)
+	var mu sync.Mutex
+	var firstDown uint16
+	held := map[uint16]bool{}
+	var files []*os.File
+	var wg sync.WaitGroup
+
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		files = append(files, f)
+		wg.Add(1)
+		go func(dev *os.File) {
+			defer wg.Done()
+			var buf [inputEventSize]byte
+			for {
+				if _, err := io.ReadFull(dev, buf[:]); err != nil {
+					return
+				}
+				if cctx.Err() != nil {
+					return
+				}
+				ev, ok := decodeInputEvent(buf[:])
+				if !ok || ev.Type != evKey || ev.Value == 2 || isIgnoredForCapture(ev.Code) {
+					continue
+				}
+				mu.Lock()
+				if ev.Value == 1 {
+					held[ev.Code] = true
+					if firstDown == 0 {
+						firstDown = ev.Code
+					} else if ev.Code != firstDown && held[firstDown] {
+						b := HotkeyBinding{Modifier: firstDown, Code: ev.Code}
+						mu.Unlock()
+						select {
+						case resCh <- b:
+						default:
+						}
+						cancel()
+						return
+					}
+				} else if ev.Value == 0 {
+					delete(held, ev.Code)
+					if firstDown != 0 && ev.Code == firstDown {
+						b := HotkeyBinding{Code: firstDown}
+						mu.Unlock()
+						select {
+						case resCh <- b:
+						default:
+						}
+						cancel()
+						return
+					}
+				}
+				mu.Unlock()
+			}
+		}(f)
+	}
+	if len(files) == 0 {
+		return HotkeyBinding{}, errors.New("could not open any input device")
+	}
+	go func() {
+		<-cctx.Done()
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	select {
+	case b := <-resCh:
+		cancel()
+		wg.Wait()
+		return b, nil
+	case <-ctx.Done():
+		cancel()
+		wg.Wait()
+		return HotkeyBinding{}, ctx.Err()
 	}
 }

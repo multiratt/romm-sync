@@ -28,6 +28,8 @@ const (
 	InGameLoadState
 	InGameSaveAndQuit
 	InGameRetroArchMenu
+	InGameFastForward
+	InGameScreenshot
 	InGameQuit
 )
 
@@ -74,6 +76,7 @@ type LaunchOptions struct {
 	VerboseLog           bool
 	InitialSession    SessionStateContext
 	CustomMenuKeycode uint16
+	CustomHotkeys     map[string]HotkeyBinding
 	OnInGameMenu      InGameMenuFunc
 	OnStateSaved      func(slotKey, statePath, thumbPath, core string)
 	OnSaveChanged     func(savePath, core string)
@@ -365,7 +368,8 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 		watchCtx, watchCancel := context.WithCancel(context.Background())
 		var watchPaused atomic.Bool
 		menuCh := make(chan struct{}, 2)
-		WatchMenuTriggerWithCustom(watchCtx, DiscoverGamepadEventPaths(), &watchPaused, opts.CustomMenuKeycode, menuCh)
+		hotkeyCh := make(chan string, 4)
+		WatchHotkeys(watchCtx, DiscoverGamepadEventPaths(), &watchPaused, opts.CustomMenuKeycode, opts.CustomHotkeys, menuCh, hotkeyCh)
 
 		var watchMu sync.Mutex
 		knownStates := snapshotFileMeta(stateDir, func(name string) bool {
@@ -401,6 +405,45 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 			select {
 			case runErr = <-doneCh:
 				exiting = true
+			case hkAct := <-hotkeyCh:
+				switch hkAct {
+				case "save_state":
+					targetPath := slotFilePath(stateDir, opts.RomStem, currentSlot)
+					prevMod, prevSize := statModAndSize(targetPath)
+					if raCmd.SaveStateAndWait(targetPath, prevMod, prevSize, 2000*time.Millisecond) {
+						recordKnownState(targetPath)
+						if opts.OnStateSaved != nil {
+							thumb := ""
+							if fi, err := os.Stat(targetPath + ".png"); err == nil && fi.Size() > 0 {
+								thumb = targetPath + ".png"
+							}
+							go opts.OnStateSaved(fmt.Sprintf("slot%d", currentSlot), targetPath, thumb, opts.Core)
+						}
+					}
+				case "load_state":
+					_ = raCmd.LoadState()
+				case "fast_forward":
+					_ = raCmd.FastForwardToggle()
+				case "rewind":
+					_ = raCmd.Rewind()
+				case "screenshot":
+					_ = raCmd.Screenshot()
+				case "retroarch_menu":
+					_ = raCmd.MenuToggle()
+				case "save_and_quit":
+					targetPath := slotFilePath(stateDir, opts.RomStem, currentSlot)
+					prevMod, prevSize := statModAndSize(targetPath)
+					if raCmd.SaveStateAndWait(targetPath, prevMod, prevSize, 2000*time.Millisecond) {
+						fs := currentSlot
+						finalSavedSlot = &fs
+						finalStatePath = targetPath
+					}
+					runErr = raCmd.GracefulQuit(cmd.Process.Pid, doneCh, 5*time.Second)
+					exiting = true
+				case "exit_game":
+					runErr = raCmd.GracefulQuit(cmd.Process.Pid, doneCh, 5*time.Second)
+					exiting = true
+				}
 			case <-bootFailCh:
 				log.Printf("LaunchGame: boot-time state load failure detected; exiting early for silent retry")
 				runErr = raCmd.GracefulQuit(cmd.Process.Pid, doneCh, 3*time.Second)
@@ -559,6 +602,16 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 					_ = raCmd.EnsurePlaying()
 					time.Sleep(80 * time.Millisecond)
 					_ = raCmd.MenuToggle()
+
+				case InGameFastForward:
+					_ = raCmd.EnsurePlaying()
+					time.Sleep(60 * time.Millisecond)
+					_ = raCmd.FastForwardToggle()
+
+				case InGameScreenshot:
+					_ = raCmd.EnsurePlaying()
+					time.Sleep(60 * time.Millisecond)
+					_ = raCmd.Screenshot()
 
 				case InGameQuit:
 					userQuitNoSave = true

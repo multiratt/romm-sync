@@ -226,6 +226,7 @@ func (a *App) settingsItems() []settingItem {
 			{id: "show_clock", label: "Show Clock in Header", val: boolTxt(a.cfg.ShowHeaderClock)},
 			{id: "show_battery", label: "Show Battery in Header", val: boolTxt(a.cfg.ShowHeaderBattery)},
 			{id: "platform_info", label: "Detected CFW Profile", val: platform.Detect().DisplayName},
+			{id: "input_controls", label: "Input & Controls (Bind / Menu)", val: "Open"},
 		}
 	case 3: // Account & Logs
 		return []settingItem{
@@ -354,6 +355,10 @@ func (a *App) handleSettings(act Action) {
 	case ActionX:
 		if s.cursor >= 0 && s.cursor < len(items) && items[s.cursor].id == "menu_btn" {
 			a.cfg.CustomMenuKeycode = 0
+			if def, ok := a.cfg.InputProfiles["default"]; ok {
+				delete(def.Hotkeys, "open_menu")
+				a.cfg.SetInputProfile("default", def)
+			}
 			_ = a.cfg.Save()
 			a.showToast("Menu button reset to Auto", colAccent, 2*time.Second)
 		}
@@ -435,9 +440,16 @@ func (a *App) activateSettingByID(id string) {
 		default:
 			a.cfg.ButtonLayout = "auto"
 		}
+		if def, ok := a.cfg.InputProfiles["default"]; ok {
+			def.ButtonLayout = a.cfg.ButtonLayout
+			a.cfg.SetInputProfile("default", def)
+		}
 		a.refreshInputLayout()
 	case "menu_btn":
 		a.startLearnMenuKey()
+		return
+	case "input_controls":
+		a.openInputControls()
 		return
 	case "play_mode":
 		switch a.cfg.PlayButtonMode {
