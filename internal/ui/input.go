@@ -506,14 +506,21 @@ func mapTokenWithNavMap(tok string, swapAB bool, navMap map[string]string, isGam
 	if tok == "" {
 		return ActionNone
 	}
+	clearedActions := map[Action]bool{}
 	if len(navMap) > 0 {
 		// Deterministic priority check so custom bindings override defaults cleanly.
 		for _, ak := range []string{"confirm", "back", "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "guide"} {
-			if bound := strings.ToLower(strings.TrimSpace(navMap[ak])); bound != "" && bound == tok {
+			bound := strings.ToLower(strings.TrimSpace(navMap[ak]))
+			if bound == "none" {
+				clearedActions[actionKeyToAction(ak)] = true
+				continue
+			}
+			if bound != "" && bound != "auto" && bound == tok {
 				return actionKeyToAction(ak)
 			}
 		}
 	}
+	var def Action
 	if isGameController {
 		switch tok {
 		case "dpup":
@@ -526,66 +533,75 @@ func mapTokenWithNavMap(tok string, swapAB bool, navMap map[string]string, isGam
 			return ActionRight
 		case "a":
 			if swapAB {
-				return ActionBack
+				def = ActionBack
+			} else {
+				def = ActionConfirm
 			}
-			return ActionConfirm
 		case "b":
 			if swapAB {
-				return ActionConfirm
+				def = ActionConfirm
+			} else {
+				def = ActionBack
 			}
-			return ActionBack
 		case "x":
-			return ActionX
+			def = ActionX
 		case "y":
-			return ActionY
+			def = ActionY
 		case "l1":
-			return ActionL1
+			def = ActionL1
 		case "r1":
-			return ActionR1
+			def = ActionR1
 		case "l2":
-			return ActionL2
+			def = ActionL2
 		case "r2":
-			return ActionR2
+			def = ActionR2
 		case "l3":
-			return ActionL3
+			def = ActionL3
 		case "r3":
-			return ActionR3
+			def = ActionR3
 		case "start":
-			return ActionStart
+			def = ActionStart
 		case "select":
-			return ActionSelect
+			def = ActionSelect
 		case "guide":
-			return ActionGuide
+			def = ActionGuide
 		}
-		return ActionNone
+		if clearedActions[def] {
+			return ActionNone
+		}
+		return def
 	}
+	_ = def
 	switch tok {
 	case "a":
-		return ActionConfirm
+		def = ActionConfirm
 	case "b":
-		return ActionBack
+		def = ActionBack
 	case "x":
-		return ActionX
+		def = ActionX
 	case "y":
-		return ActionY
+		def = ActionY
 	case "l1":
-		return ActionL1
+		def = ActionL1
 	case "r1":
-		return ActionR1
+		def = ActionR1
 	case "l2":
-		return ActionL2
+		def = ActionL2
 	case "r2":
-		return ActionR2
+		def = ActionR2
 	case "l3":
-		return ActionL3
+		def = ActionL3
 	case "r3":
-		return ActionR3
+		def = ActionR3
 	case "select":
-		return ActionSelect
+		def = ActionSelect
 	case "start":
-		return ActionStart
+		def = ActionStart
 	case "guide":
-		return ActionGuide
+		def = ActionGuide
 	}
-	return ActionNone
+	if clearedActions[def] {
+		return ActionNone
+	}
+	return def
 }

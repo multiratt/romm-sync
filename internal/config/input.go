@@ -123,8 +123,9 @@ func (c *Config) EffectiveProfileKey(controllerNames []string) string {
 			return c.ActiveInputProfile
 		}
 	}
-	for _, raw := range controllerNames {
-		name := strings.TrimSpace(raw)
+	// Prefer external controllers (higher indices) before built-in handheld slot 0.
+	for i := len(controllerNames) - 1; i >= 0; i-- {
+		name := strings.TrimSpace(controllerNames[i])
 		if name == "" {
 			continue
 		}
@@ -167,4 +168,128 @@ func (c *Config) SetInputProfile(key string, prof InputProfile) {
 		c.ButtonLayout = norm.ButtonLayout
 		c.CustomMenuKeycode = int(norm.Hotkeys["open_menu"].Code)
 	}
+}
+
+// IsBuiltInHandheldController returns true for common embedded handheld gamepad device names.
+func IsBuiltInHandheldController(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"h700 gamepad", "retrogame_joypad", "rg_arc_joypad", "rg552_joypad",
+		"anbernic", "rocknix", "powkiddy", "miyoo", "trimui",
+	} {
+		if strings.Contains(n, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectPlayer1Controller picks which controller index RetroArch should assign to Player 1.
+// In "auto" mode (or empty), external USB/Bluetooth controllers are preferred over built-in slot 0.
+func SelectPlayer1Controller(mode string, names []string) (int, string) {
+	if len(names) == 0 {
+		return 0, ""
+	}
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m != "" && m != "auto" {
+		idx := 0
+		valid := true
+		for _, ch := range m {
+			if ch < '0' || ch > '9' {
+				valid = false
+				break
+			}
+			idx = idx*10 + int(ch-'0')
+		}
+		if valid && idx >= 0 && idx < len(names) {
+			return idx, strings.TrimSpace(names[idx])
+		}
+	}
+	// Prefer the most recently attached external controller (scanning backwards).
+	if len(names) > 1 {
+		for i := len(names) - 1; i >= 0; i-- {
+			nm := strings.TrimSpace(names[i])
+			if nm != "" && !IsBuiltInHandheldController(nm) {
+				return i, nm
+			}
+		}
+		// If all look generic/built-in, still prefer slot > 0 when user plugged a second pad.
+		return len(names) - 1, strings.TrimSpace(names[len(names)-1])
+	}
+	return 0, strings.TrimSpace(names[0])
+}
+
+// NavActionKeys lists UI navigation actions checked for duplicate bindings.
+var NavActionKeys = []string{
+	"confirm", "back", "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "guide",
+}
+
+// DefaultNavToken returns the effective default SDL button token for a UI action key.
+func DefaultNavToken(actionKey string, swapAB bool) string {
+	switch strings.ToLower(strings.TrimSpace(actionKey)) {
+	case "confirm":
+		if swapAB {
+			return "b"
+		}
+		return "a"
+	case "back":
+		if swapAB {
+			return "a"
+		}
+		return "b"
+	case "x", "y", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "guide":
+		return strings.ToLower(strings.TrimSpace(actionKey))
+	default:
+		return ""
+	}
+}
+
+// EffectiveNavToken returns the currently active token for actionKey ("" if cleared with "none").
+func EffectiveNavToken(prof InputProfile, actionKey string, swapAB bool) string {
+	if raw := strings.ToLower(strings.TrimSpace(prof.NavMap[actionKey])); raw != "" && raw != "auto" {
+		if raw == "none" {
+			return ""
+		}
+		return raw
+	}
+	return DefaultNavToken(actionKey, swapAB)
+}
+
+// FindNavConflict returns the conflicting UI action key if token is already bound to another action.
+// Users must explicitly clear the conflicting action first ("none") before rebinding its button.
+func FindNavConflict(prof InputProfile, targetAction, token string, swapAB bool) string {
+	tok := strings.ToLower(strings.TrimSpace(token))
+	if tok == "" || tok == "none" || tok == "auto" {
+		return ""
+	}
+	target := strings.ToLower(strings.TrimSpace(targetAction))
+	for _, other := range NavActionKeys {
+		if other == target {
+			continue
+		}
+		if EffectiveNavToken(prof, other, swapAB) == tok {
+			return other
+		}
+	}
+	return ""
+}
+
+// FindHotkeyConflict returns the conflicting hotkey action key if b matches another hotkey exactly.
+func FindHotkeyConflict(prof InputProfile, targetKey string, b InputBinding) string {
+	if b.Code == 0 {
+		return ""
+	}
+	target := strings.ToLower(strings.TrimSpace(targetKey))
+	for other, ob := range prof.Hotkeys {
+		if strings.ToLower(strings.TrimSpace(other)) == target || ob.Code == 0 {
+			continue
+		}
+		if ob.Code == b.Code && ob.Modifier == b.Modifier {
+			return other
+		}
+	}
+	return ""
 }

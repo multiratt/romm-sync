@@ -385,6 +385,17 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 		core = a.mgr.ActiveCoreFor(lrObj.PlatformDir, filepath.Base(lrObj.LocalPath), lrObj.CoreOverride)
 	}
 
+	if a.display != nil {
+		names := append([]string(nil), a.display.ControllerNames...)
+		mappings := append([]string(nil), a.display.ControllerMappings...)
+		p1Idx, p1Name := config.SelectPlayer1Controller(a.cfg.P1ControllerMode, names)
+		req.ControllerNames = names
+		req.Player1Index = p1Idx
+		req.Player1Name = p1Name
+		if p1Idx >= 0 && p1Idx < len(mappings) {
+			req.Player1SDLMapping = mappings[p1Idx]
+		}
+	}
 	req.BeforeLaunch = func() {
 		if a.display != nil {
 			a.display.Close()

@@ -77,6 +77,9 @@ func TestInputControlsScreenRenderAndCustomMenuReorder(t *testing.T) {
 	}
 	app.inputUI.cursor = ffIdx
 	app.handleInputControls(ActionConfirm)
+	if !app.inputUI.dirty {
+		t.Fatal("expected draft dirty flag after toggle")
+	}
 	_, prof2 := app.editingInputProfile()
 	found := false
 	for _, id := range prof2.CustomMenuItems {
@@ -98,5 +101,15 @@ func TestInputControlsScreenRenderAndCustomMenuReorder(t *testing.T) {
 	_, prof3 := app.editingInputProfile()
 	if len(prof3.CustomMenuItems) != len(config.DefaultCustomMenuItems) {
 		t.Fatalf("expected menu reset to defaults, got %v", prof3.CustomMenuItems)
+	}
+	// Unsaved exit opens confirmation modal; Start saves cleanly and clears dirty.
+	app.handleInputControls(ActionBack)
+	if !app.inputUI.confirmExitModal {
+		t.Fatal("expected unsaved exit modal on Back while dirty")
+	}
+	app.handleInputControls(ActionBack) // cancel modal
+	app.handleInputControls(ActionStart)
+	if app.inputUI.dirty {
+		t.Fatal("expected dirty cleared after Start Save")
 	}
 }

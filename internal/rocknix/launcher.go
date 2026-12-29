@@ -75,6 +75,9 @@ type LaunchOptions struct {
 	AutoAbortOnStateFail bool   // Exit early on boot-time state load error so caller can silently retry
 	VerboseLog           bool
 	InitialSession    SessionStateContext
+	Player1Index      int
+	Player1Name       string
+	Player1SDLMapping string
 	CustomMenuKeycode uint16
 	CustomHotkeys     map[string]HotkeyBinding
 	OnInGameMenu      InGameMenuFunc
@@ -187,6 +190,11 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 
 	var cmd *exec.Cmd
 	var restoreKill func()
+	p1Index := opts.Player1Index
+	if p1Index < 0 {
+		p1Index = 0
+	}
+	useSDLJoypad := false
 	if useDirectRA {
 		if prof.ID == platform.IDROCKNIX && fileExists("/usr/bin/setsettings.sh") {
 			ssCmd := exec.Command("/usr/bin/setsettings.sh",
@@ -194,14 +202,18 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 				opts.RomPath,
 				opts.Core,
 				"--autosave="+boolTo01(autoSaveBool),
-				"--controllers=", "-p1index", "0",
+				"--controllers=", "-p1index", strconv.Itoa(p1Index),
 			)
 			_ = ssCmd.Run()
 		}
 
 		appendPath := "/tmp/.retroarch.cfg"
 		hk := detectHotkeys()
+		autoconfigOK := opts.Player1Name == "" || HasExactJoypadAutoconfig(prof.JoypadDirs, opts.Player1Name)
+		useSDLJoypad = p1Index > 0 && !autoconfigOK && strings.TrimSpace(opts.Player1SDLMapping) != ""
 		overrides := buildRetroArchAppendOverrides(opts.SaveStatesDir, opts.Platform, slotVal, autoLoadBool, autoSaveBool, hk, opts.OnInGameMenu != nil)
+		overrides = applyPlayer1Overrides(overrides, p1Index, useSDLJoypad)
+		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v sdl2Fallback=%v", p1Index, opts.Player1Name, autoconfigOK, useSDLJoypad)
 		if err := mergeRetroArchConfig(appendPath, overrides); err != nil {
 			if staged {
 				restoreAutoBackup(autoFile, autoBak, hadAutoFile, autoImg, autoImgBak, hadAutoImg)
@@ -234,6 +246,13 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 			"--appendconfig", appendPath,
 			opts.RomPath,
 		)
+		if useSDLJoypad && strings.TrimSpace(opts.Player1SDLMapping) != "" {
+			envCfg := opts.Player1SDLMapping
+			if prev := os.Getenv("SDL_GAMECONTROLLERCONFIG"); prev != "" {
+				envCfg = prev + "\n" + envCfg
+			}
+			cmd.Env = append(os.Environ(), "SDL_GAMECONTROLLERCONFIG="+envCfg)
+		}
 		log.Printf("LaunchGame: rom=%q plat=%s core=%s bin=%s loadState=%q slot=%d autoLoad=%v autoSave=%v verbose=%v",
 			opts.RomPath, opts.Platform, opts.Core, filepath.Base(raBin), opts.LoadStatePath, slotVal, autoLoadBool, autoSaveBool, opts.VerboseLog)
 	} else {
@@ -1407,4 +1426,56 @@ func applyTemporaryOptOverride(optPath, key, val string) func() {
 			_ = os.Remove(optPath)
 		}
 	}
+}
+
+// HasExactJoypadAutoconfig checks whether any .cfg in dirs declares input_device matching deviceName exactly.
+func HasExactJoypadAutoconfig(dirs []string, deviceName string) bool {
+	want := strings.ToLower(strings.TrimSpace(deviceName))
+	if want == "" {
+		return false
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".cfg") {
+				continue
+			}
+			val := strings.ToLower(strings.TrimSpace(readCfgValue(filepath.Join(dir, e.Name()), "input_device")))
+			if val != "" && val == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func applyPlayer1Overrides(overrides string, p1Index int, useSDLJoypad bool) string {
+	if p1Index < 0 {
+		p1Index = 0
+	}
+	lines := strings.Split(overrides, "\n")
+	out := make([]string, 0, len(lines)+4)
+	sawIdx := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "input_player1_joypad_index") {
+			out = append(out, fmt.Sprintf(`input_player1_joypad_index = "%d"`, p1Index))
+			sawIdx = true
+			continue
+		}
+		if useSDLJoypad && (strings.HasPrefix(trim, "input_joypad_driver") || strings.HasPrefix(trim, "input_autodetect_enable")) {
+			continue
+		}
+		out = append(out, line)
+	}
+	if !sawIdx {
+		out = append(out, fmt.Sprintf(`input_player1_joypad_index = "%d"`, p1Index))
+	}
+	if useSDLJoypad {
+		out = append(out, `input_joypad_driver = "sdl2"`, `input_autodetect_enable = "true"`)
+	}
+	return strings.Join(out, "\n")
 }

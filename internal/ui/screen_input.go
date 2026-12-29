@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,12 +60,36 @@ var customMenuLabels = map[string]string{
 	"quit":           "Quit Game",
 }
 
+func navLabelForKey(k string) string {
+	for _, s := range inputNavSpecs {
+		if s.key == k {
+			return s.label
+		}
+	}
+	return k
+}
+
+func hotkeyLabelForKey(k string) string {
+	for _, s := range inputHotkeySpecs {
+		if s.key == k {
+			return s.label
+		}
+	}
+	return k
+}
+
 type inputScreenState struct {
 	tab              int
 	cursor           int
 	scroll           int
-	editingKey       string // active profile key being edited ("default" or controller name)
-	capturingNavKey  string // non-empty when waiting for SDL button press
+	editingKey       string
+	draft            config.InputProfile
+	draftP1Mode      string
+	draftActiveMode  string
+	dirty            bool
+	confirmExitModal bool
+	exitCursor       int
+	capturingNavKey  string
 	capturingHotkey  bool
 	captureCancel    context.CancelFunc
 	captureLabel     string
@@ -73,11 +98,52 @@ type inputScreenState struct {
 	lastTestAt       time.Time
 }
 
+func cloneInputProfile(p config.InputProfile) config.InputProfile {
+	out := config.InputProfile{
+		ButtonLayout:    p.ButtonLayout,
+		NavMap:          make(map[string]string, len(p.NavMap)),
+		Hotkeys:         make(map[string]config.InputBinding, len(p.Hotkeys)),
+		CustomMenuItems: append([]string(nil), p.CustomMenuItems...),
+	}
+	for k, v := range p.NavMap {
+		out.NavMap[k] = v
+	}
+	for k, v := range p.Hotkeys {
+		out.Hotkeys[k] = v
+	}
+	return out
+}
+
+func (a *App) loadProfileForEditing(key string) config.InputProfile {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = "default"
+	}
+	if p, ok := a.cfg.InputProfiles[key]; ok {
+		if key == "default" {
+			return cloneInputProfile(p.Normalized(a.cfg.ButtonLayout, a.cfg.CustomMenuKeycode))
+		}
+		return cloneInputProfile(p.Normalized(a.cfg.ButtonLayout, 0))
+	}
+	if key == "default" {
+		return cloneInputProfile(a.cfg.EffectiveInputProfile(nil))
+	}
+	return cloneInputProfile(config.DefaultInputProfile())
+}
+
 func (a *App) openInputControls() {
 	names := a.connectedControllerNames()
 	profKey := a.cfg.EffectiveProfileKey(names)
+	p1Mode := a.cfg.P1ControllerMode
+	if p1Mode == "" {
+		p1Mode = "auto"
+	}
 	a.inputUI = &inputScreenState{
-		editingKey: profKey,
+		editingKey:      profKey,
+		draft:           a.loadProfileForEditing(profKey),
+		draftP1Mode:     p1Mode,
+		draftActiveMode: a.cfg.ActiveInputProfile,
+		dirty:           false,
 	}
 	a.pushScreen(ScreenInputControls)
 }
@@ -87,11 +153,9 @@ func (a *App) connectedControllerNames() []string {
 		return nil
 	}
 	var out []string
-	seen := map[string]bool{}
 	for _, n := range a.display.ControllerNames {
 		s := strings.TrimSpace(n)
-		if s != "" && !seen[s] {
-			seen[s] = true
+		if s != "" {
 			out = append(out, s)
 		}
 	}
@@ -102,26 +166,42 @@ func (a *App) editingInputProfile() (string, config.InputProfile) {
 	if a.inputUI == nil {
 		return "default", a.cfg.EffectiveInputProfile(a.connectedControllerNames())
 	}
-	key := strings.TrimSpace(a.inputUI.editingKey)
-	if key == "" {
-		key = "default"
-	}
-	if p, ok := a.cfg.InputProfiles[key]; ok {
-		if key == "default" {
-			return key, p.Normalized(a.cfg.ButtonLayout, a.cfg.CustomMenuKeycode)
-		}
-		return key, p.Normalized(a.cfg.ButtonLayout, 0)
-	}
-	if key == "default" {
-		return key, a.cfg.EffectiveInputProfile(nil)
-	}
-	return key, config.DefaultInputProfile()
+	return a.inputUI.editingKey, a.inputUI.draft
 }
 
-func (a *App) saveEditingInputProfile(key string, prof config.InputProfile) {
-	a.cfg.SetInputProfile(key, prof)
-	_ = a.cfg.Save()
+func (a *App) draftSwapAB() bool {
+	if a.inputUI == nil {
+		return a.input.SwapAB
+	}
+	var names, mappings []string
+	if a.display != nil {
+		names = a.display.ControllerNames
+		mappings = a.display.ControllerMappings
+	}
+	return ResolveSwapAB(a.inputUI.draft.ButtonLayout, a.cfg.DeviceName, names, mappings)
+}
+
+func (a *App) saveDraftInputProfile() bool {
+	s := a.inputUI
+	if s == nil {
+		return false
+	}
+	swap := a.draftSwapAB()
+	if config.EffectiveNavToken(s.draft, "confirm", swap) == "" || config.EffectiveNavToken(s.draft, "back", swap) == "" {
+		a.showToast("Bind Confirm and Back before saving", colDanger, 3*time.Second)
+		return false
+	}
+	a.cfg.P1ControllerMode = s.draftP1Mode
+	a.cfg.ActiveInputProfile = s.draftActiveMode
+	a.cfg.SetInputProfile(s.editingKey, s.draft)
+	if err := a.cfg.Save(); err != nil {
+		a.showToast("Save failed: "+err.Error(), colDanger, 3*time.Second)
+		return false
+	}
+	s.dirty = false
 	a.refreshInputLayout()
+	a.showToast("Input settings saved", colSuccess, 2*time.Second)
+	return true
 }
 
 func (a *App) stopInputCaptures() {
@@ -154,7 +234,7 @@ func (a *App) startCaptureHotkey(hkKey, label string) {
 	s.captureCancel = cancel
 	a.markDirty()
 
-	go func(editKey string) {
+	go func() {
 		defer cancel()
 		b, err := rocknix.CaptureBinding(ctx, paths)
 		a.mu.Lock()
@@ -172,15 +252,20 @@ func (a *App) startCaptureHotkey(hkKey, label string) {
 			a.markDirty()
 			return
 		}
-		_, prof := a.editingInputProfile()
-		if prof.Hotkeys == nil {
-			prof.Hotkeys = map[string]config.InputBinding{}
+		cfgBind := config.InputBinding{Code: b.Code, Modifier: b.Modifier}
+		if conflict := config.FindHotkeyConflict(s.draft, hkKey, cfgBind); conflict != "" {
+			a.showToast(rocknix.HotkeyBindingLabel(b)+" is used by "+hotkeyLabelForKey(conflict)+" (press X to clear first)", colDanger, 3*time.Second)
+			a.markDirty()
+			return
 		}
-		prof.Hotkeys[hkKey] = config.InputBinding{Code: b.Code, Modifier: b.Modifier}
-		a.saveEditingInputProfile(editKey, prof)
-		a.showToast(label+": "+rocknix.HotkeyBindingLabel(b), colSuccess, 2*time.Second)
+		if s.draft.Hotkeys == nil {
+			s.draft.Hotkeys = map[string]config.InputBinding{}
+		}
+		s.draft.Hotkeys[hkKey] = cfgBind
+		s.dirty = true
+		a.showToast(label+": "+rocknix.HotkeyBindingLabel(b)+" (unsaved)", colWarn, 2*time.Second)
 		a.markDirty()
-	}(s.editingKey)
+	}()
 }
 
 func (a *App) interceptInputControlsSDLEvent(ev sdl2.Event) bool {
@@ -209,13 +294,16 @@ func (a *App) interceptInputControlsSDLEvent(ev sdl2.Event) bool {
 		if tok != "" {
 			navKey := s.capturingNavKey
 			s.capturingNavKey = ""
-			editKey, prof := a.editingInputProfile()
-			if prof.NavMap == nil {
-				prof.NavMap = map[string]string{}
+			if conflict := config.FindNavConflict(s.draft, navKey, tok, a.draftSwapAB()); conflict != "" {
+				a.showToast(TokenToLabel(tok)+" is used by "+navLabelForKey(conflict)+" (press X to clear first)", colDanger, 3*time.Second)
+				return true
 			}
-			prof.NavMap[navKey] = tok
-			a.saveEditingInputProfile(editKey, prof)
-			a.showToast("Bound "+navKey+" -> "+TokenToLabel(tok), colSuccess, 2*time.Second)
+			if s.draft.NavMap == nil {
+				s.draft.NavMap = map[string]string{}
+			}
+			s.draft.NavMap[navKey] = tok
+			s.dirty = true
+			a.showToast("Bound "+navLabelForKey(navKey)+" -> "+TokenToLabel(tok)+" (unsaved)", colWarn, 2*time.Second)
 			return true
 		}
 		return true
@@ -266,7 +354,7 @@ func (a *App) inputMenuItemCount(prof config.InputProfile) int {
 	}
 	switch a.inputUI.tab {
 	case 0:
-		return 5
+		return 7
 	case 1:
 		return len(inputNavSpecs)
 	case 2:
@@ -304,10 +392,52 @@ func (a *App) handleInputControls(act Action) {
 		}
 		return
 	}
-	editKey, prof := a.editingInputProfile()
+	if s.confirmExitModal {
+		switch act {
+		case ActionUp:
+			if s.exitCursor > 0 {
+				s.exitCursor--
+			}
+		case ActionDown:
+			if s.exitCursor < 2 {
+				s.exitCursor++
+			}
+		case ActionBack:
+			s.confirmExitModal = false
+		case ActionConfirm:
+			switch s.exitCursor {
+			case 0: // Save & Exit
+				if a.saveDraftInputProfile() {
+					s.confirmExitModal = false
+					a.stopInputCaptures()
+					a.popScreen()
+				}
+			case 1: // Discard Changes
+				s.confirmExitModal = false
+				s.dirty = false
+				a.stopInputCaptures()
+				a.popScreen()
+			case 2: // Cancel
+				s.confirmExitModal = false
+			}
+		}
+		return
+	}
+
+	if act == ActionStart {
+		a.saveDraftInputProfile()
+		return
+	}
+
+	prof := s.draft
 	n := a.inputMenuItemCount(prof)
 	switch act {
 	case ActionBack:
+		if s.dirty {
+			s.confirmExitModal = true
+			s.exitCursor = 0
+			return
+		}
 		a.stopInputCaptures()
 		a.popScreen()
 	case ActionL1:
@@ -330,18 +460,21 @@ func (a *App) handleInputControls(act Action) {
 		switch s.tab {
 		case 1:
 			spec := inputNavSpecs[s.cursor]
-			delete(prof.NavMap, spec.key)
-			a.saveEditingInputProfile(editKey, prof)
-			a.showToast(spec.label+" reset to Auto", colMuted, 2*time.Second)
+			if s.draft.NavMap == nil {
+				s.draft.NavMap = map[string]string{}
+			}
+			s.draft.NavMap[spec.key] = "none"
+			s.dirty = true
+			a.showToast(spec.label+" cleared (press Start to save)", colMuted, 2*time.Second)
 		case 2:
 			spec := inputHotkeySpecs[s.cursor]
-			delete(prof.Hotkeys, spec.key)
-			a.saveEditingInputProfile(editKey, prof)
-			a.showToast(spec.label+" cleared", colMuted, 2*time.Second)
+			delete(s.draft.Hotkeys, spec.key)
+			s.dirty = true
+			a.showToast(spec.label+" cleared (unsaved)", colMuted, 2*time.Second)
 		case 3:
-			prof.CustomMenuItems = append([]string(nil), config.DefaultCustomMenuItems...)
-			a.saveEditingInputProfile(editKey, prof)
-			a.showToast("Game menu reset", colMuted, 2*time.Second)
+			s.draft.CustomMenuItems = append([]string(nil), config.DefaultCustomMenuItems...)
+			s.dirty = true
+			a.showToast("Game menu reset (unsaved)", colMuted, 2*time.Second)
 		}
 	case ActionLeft, ActionRight:
 		if s.tab == 3 {
@@ -349,9 +482,8 @@ func (a *App) handleInputControls(act Action) {
 			if s.cursor >= 0 && s.cursor < len(ordered) {
 				id := ordered[s.cursor]
 				if enabled[id] {
-					// Move among enabled items only.
 					pos := -1
-					for i, eid := range prof.CustomMenuItems {
+					for i, eid := range s.draft.CustomMenuItems {
 						if eid == id {
 							pos = i
 							break
@@ -362,9 +494,9 @@ func (a *App) handleInputControls(act Action) {
 						if act == ActionRight {
 							next = pos + 1
 						}
-						if next >= 0 && next < len(prof.CustomMenuItems) {
-							prof.CustomMenuItems[pos], prof.CustomMenuItems[next] = prof.CustomMenuItems[next], prof.CustomMenuItems[pos]
-							a.saveEditingInputProfile(editKey, prof)
+						if next >= 0 && next < len(s.draft.CustomMenuItems) {
+							s.draft.CustomMenuItems[pos], s.draft.CustomMenuItems[next] = s.draft.CustomMenuItems[next], s.draft.CustomMenuItems[pos]
+							s.dirty = true
 							s.cursor = next
 						}
 					}
@@ -375,52 +507,73 @@ func (a *App) handleInputControls(act Action) {
 		switch s.tab {
 		case 0:
 			switch s.cursor {
-			case 0: // cycle active/editing profile across default + connected controllers
-				opts := append([]string{"default"}, a.connectedControllerNames()...)
+			case 0: // cycle active/editing profile
+				opts := []string{"default"}
+				seen := map[string]bool{"default": true}
+				for _, nm := range a.connectedControllerNames() {
+					if !seen[nm] {
+						seen[nm] = true
+						opts = append(opts, nm)
+					}
+				}
 				idx := 0
 				for i, k := range opts {
-					if k == editKey {
+					if k == s.editingKey {
 						idx = i
 						break
 					}
 				}
 				next := opts[(idx+1)%len(opts)]
 				s.editingKey = next
+				s.draft = a.loadProfileForEditing(next)
 				if next == "default" {
-					a.cfg.ActiveInputProfile = ""
+					s.draftActiveMode = ""
 				} else {
-					a.cfg.ActiveInputProfile = next
-					if _, exists := a.cfg.InputProfiles[next]; !exists {
-						a.cfg.SetInputProfile(next, config.DefaultInputProfile())
+					s.draftActiveMode = next
+				}
+				s.dirty = true
+			case 1: // cycle button layout
+				switch s.draft.ButtonLayout {
+				case "auto":
+					s.draft.ButtonLayout = "nintendo"
+				case "nintendo":
+					s.draft.ButtonLayout = "xbox"
+				default:
+					s.draft.ButtonLayout = "auto"
+				}
+				s.dirty = true
+			case 2: // cycle P1 Controller for RetroArch
+				names := a.connectedControllerNames()
+				modes := []string{"auto"}
+				for i := range names {
+					modes = append(modes, strconv.Itoa(i))
+				}
+				idx := 0
+				for i, m := range modes {
+					if m == s.draftP1Mode {
+						idx = i
+						break
 					}
 				}
-				_ = a.cfg.Save()
-				a.refreshInputLayout()
-			case 1: // cycle button layout
-				switch prof.ButtonLayout {
-				case "auto":
-					prof.ButtonLayout = "nintendo"
-				case "nintendo":
-					prof.ButtonLayout = "xbox"
-				default:
-					prof.ButtonLayout = "auto"
-				}
-				a.saveEditingInputProfile(editKey, prof)
-			case 2: // toggle auto-detect vs locked profile
-				if a.cfg.ActiveInputProfile == "" {
-					a.cfg.ActiveInputProfile = editKey
+				s.draftP1Mode = modes[(idx+1)%len(modes)]
+				s.dirty = true
+			case 3: // toggle auto-match vs locked profile
+				if s.draftActiveMode == "" {
+					s.draftActiveMode = s.editingKey
 				} else {
-					a.cfg.ActiveInputProfile = ""
+					s.draftActiveMode = ""
 				}
-				_ = a.cfg.Save()
-				a.refreshInputLayout()
-			case 3: // live Test Input overlay
+				s.dirty = true
+			case 4: // Save Changes
+				a.saveDraftInputProfile()
+			case 5: // Test Input
 				s.testingInput = true
 				s.lastTestText = "Press any button (B twice / Esc to exit)"
 				s.lastTestAt = time.Now()
-			case 4: // reset profile
-				a.saveEditingInputProfile(editKey, config.DefaultInputProfile())
-				a.showToast("Profile reset to defaults", colSuccess, 2*time.Second)
+			case 6: // Reset profile draft
+				s.draft = cloneInputProfile(config.DefaultInputProfile())
+				s.dirty = true
+				a.showToast("Profile reset (press Start to save)", colWarn, 2*time.Second)
 			}
 		case 1:
 			spec := inputNavSpecs[s.cursor]
@@ -439,16 +592,16 @@ func (a *App) handleInputControls(act Action) {
 				}
 				if enabled[id] {
 					var kept []string
-					for _, eid := range prof.CustomMenuItems {
+					for _, eid := range s.draft.CustomMenuItems {
 						if eid != id {
 							kept = append(kept, eid)
 						}
 					}
-					prof.CustomMenuItems = kept
+					s.draft.CustomMenuItems = kept
 				} else {
-					prof.CustomMenuItems = append(prof.CustomMenuItems, id)
+					s.draft.CustomMenuItems = append(s.draft.CustomMenuItems, id)
 				}
-				a.saveEditingInputProfile(editKey, prof)
+				s.dirty = true
 			}
 		}
 	}
@@ -459,10 +612,17 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 	if s == nil {
 		return
 	}
-	editKey, prof := a.editingInputProfile()
-	a.drawHeader("Input & Controls")
+	prof := s.draft
+	title := "Input & Controls"
+	if s.dirty {
+		title = "Input & Controls *"
+	}
+	a.drawHeader(title)
+	if s.dirty {
+		uw := a.fonts.MeasureWidth("UNSAVED", 10, true) + 14
+		c.DrawPill(c.W-14-uw-110, 12, "UNSAVED", colWarnDim, colWarn, 10)
+	}
 
-	// Tab strip
 	tw := (c.W - 32) / len(inputTabNames)
 	for i, name := range inputTabNames {
 		tx := 16 + i*tw
@@ -485,27 +645,52 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 	var rows []row
 	switch s.tab {
 	case 0:
-		ctrlText := "None (Handheld Built-in)"
-		if ns := a.connectedControllerNames(); len(ns) > 0 {
-			ctrlText = ns[0]
-			if len(ns) > 1 {
-				ctrlText = fmt.Sprintf("%s (+%d)", ns[0], len(ns)-1)
+		names := a.connectedControllerNames()
+		p1Idx, p1Name := config.SelectPlayer1Controller(s.draftP1Mode, names)
+		p1Text := "Auto (External First)"
+		if s.draftP1Mode != "" && s.draftP1Mode != "auto" {
+			if p1Name != "" {
+				p1Text = fmt.Sprintf("Slot %d: %s", p1Idx, p1Name)
+			} else {
+				p1Text = "Slot " + s.draftP1Mode
 			}
+		} else if p1Name != "" && len(names) > 1 {
+			p1Text = fmt.Sprintf("Auto -> %s (#%d)", p1Name, p1Idx)
 		}
 		modeText := "Auto-Match"
-		if a.cfg.ActiveInputProfile != "" {
+		if s.draftActiveMode != "" {
 			modeText = "Locked"
 		}
+		saveLabel := "Save Changes (Start)"
+		saveVal := "Saved"
+		saveCol := colSuccess
+		if s.dirty {
+			saveVal = "UNSAVED"
+			saveCol = colWarn
+		}
 		rows = []row{
-			{"Active Profile", editKey, colAccent},
+			{"Active Profile", s.editingKey, colAccent},
 			{"Button Layout", strings.ToUpper(prof.ButtonLayout), colText},
-			{"Profile Selection (" + ctrlText + ")", modeText, colText},
+			{"Game P1 Controller", p1Text, colAccent},
+			{"Profile Selection", modeText, colText},
+			{saveLabel, saveVal, saveCol},
 			{"Test Input", "Live Readout", colSuccess},
 			{"Reset Profile Defaults", "Reset", colWarn},
 		}
 	case 1:
+		swap := a.draftSwapAB()
 		for _, spec := range inputNavSpecs {
-			rows = append(rows, row{spec.label, TokenToLabel(prof.NavMap[spec.key]), colText})
+			raw := strings.ToLower(strings.TrimSpace(prof.NavMap[spec.key]))
+			val := TokenToLabel(config.DefaultNavToken(spec.key, swap)) + " (Auto)"
+			col := colMuted
+			if raw == "none" {
+				val = "Cleared"
+				col = colWarn
+			} else if raw != "" && raw != "auto" {
+				val = TokenToLabel(raw)
+				col = colAccent
+			}
+			rows = append(rows, row{spec.label, val, col})
 		}
 	case 2:
 		for _, spec := range inputHotkeySpecs {
@@ -534,7 +719,7 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 	}
 
 	listTop := 92
-	rowH := 38
+	rowH := 36
 	visible := maxInt(4, (c.H-listTop-44)/(rowH+5))
 	if s.cursor < s.scroll {
 		s.scroll = s.cursor
@@ -554,13 +739,36 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 		if sel {
 			c.StrokeRoundRect(16, y, c.W-32, rowH, 7, colAccent)
 		}
-		c.DrawTextClipped(28, y+24, c.W-240, rows[i].label, 12.5, true, colText)
-		vw := a.fonts.MeasureWidth(rows[i].val, 11.5, true)
-		maxVW := minInt(vw, 190)
-		c.DrawTextClipped(c.W-28-maxVW, y+24, maxVW, rows[i].val, 11.5, true, rows[i].col)
+		c.DrawTextClipped(28, y+23, c.W-240, rows[i].label, 12.5, true, colText)
+		vw := a.fonts.MeasureWidth(rows[i].val, 11, true)
+		maxVW := minInt(vw, 200)
+		c.DrawTextClipped(c.W-28-maxVW, y+23, maxVW, rows[i].val, 11, true, rows[i].col)
 	}
 
-	if s.capturingHotkey || s.capturingNavKey != "" || s.testingInput {
+	if s.confirmExitModal {
+		c.FillRect(0, 0, c.W, c.H, colOverlay)
+		mw := minInt(400, c.W-48)
+		opts := []string{"Save & Exit", "Discard Changes", "Cancel"}
+		mh := 66 + len(opts)*38 + 14
+		mx := (c.W - mw) / 2
+		my := (c.H - mh) / 2
+		c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
+		c.StrokeRoundRect(mx, my, mw, mh, 12, colWarn)
+		c.DrawText(mx+20, my+32, "Unsaved Input Changes", 16, true, colWarn)
+		c.DrawText(mx+20, my+52, "Save your binding changes before leaving?", 11.5, false, colMuted)
+		for i, opt := range opts {
+			oy := my + 66 + i*38
+			bg := colCard
+			if i == s.exitCursor {
+				bg = colCardSel
+			}
+			c.FillRoundRect(mx+16, oy, mw-32, 32, 7, bg)
+			if i == s.exitCursor {
+				c.StrokeRoundRect(mx+16, oy, mw-32, 32, 7, colAccent)
+			}
+			c.DrawText(mx+28, oy+21, opt, 13, true, colText)
+		}
+	} else if s.capturingHotkey || s.capturingNavKey != "" || s.testingInput {
 		c.FillRect(0, 0, c.W, c.H, colOverlay)
 		mw := minInt(460, c.W-48)
 		mh := 148
@@ -579,14 +787,16 @@ func (a *App) renderInputControls(c *gfx.Canvas) {
 			c.DrawText(mx+20, my+122, "Volume / Power keys ignored · waits 10s", 11, false, colMuted)
 		default:
 			c.DrawText(mx+20, my+32, "Bind UI Button: "+s.captureLabel, 15, true, colAccent)
-			c.DrawText(mx+20, my+78, "Press the button you want to assign...", 12.5, false, colText)
+			c.DrawText(mx+20, my+78, "Press the button you want to assign (must be cleared first if in use).", 11.5, false, colText)
 			c.DrawText(mx+20, my+122, "Esc to cancel", 11, false, colMuted)
 		}
 	}
 
-	legend := "L1/R1: Tab  A: Select/Bind  X: Reset  B: Back"
+	legend := "L1/R1: Tab  A: Bind  X: Clear  Start: Save  B: Back"
 	if s.tab == 3 {
-		legend = "L1/R1: Tab  A: Toggle  Left/Right: Reorder  X: Reset  B: Back"
+		legend = "L1/R1: Tab  A: Toggle  L/R: Reorder  Start: Save  B: Back"
+	} else if s.tab == 0 {
+		legend = "L1/R1: Tab  A: Select  Start: Save  B: Back"
 	}
 	a.drawFooter(legend)
 }

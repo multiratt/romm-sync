@@ -639,6 +639,10 @@ type LaunchRequest struct {
 	SkipPreLaunchSaveSync bool
 	BeforeLaunch         func()
 	AfterLaunch          func()
+	ControllerNames      []string
+	Player1Index         int
+	Player1Name          string
+	Player1SDLMapping    string
 	OnInGameMenu         rocknix.InGameMenuFunc
 	OnInGameMenuWithCore func(effectiveCore string, session rocknix.SessionStateContext) rocknix.InGameChoice
 }
@@ -1137,8 +1141,11 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 			AutoAbortOnStateFail: autoAbort,
 			VerboseLog:           m.cfg.LogLevel == "verbose",
 			InitialSession:       curSession,
-			CustomMenuKeycode:    func() uint16 { p := m.cfg.EffectiveInputProfile(nil); if b := p.Hotkeys["open_menu"]; b.Code != 0 { return b.Code }; return uint16(m.cfg.CustomMenuKeycode) }(),
-			CustomHotkeys:        func() map[string]rocknix.HotkeyBinding { p := m.cfg.EffectiveInputProfile(nil); out := make(map[string]rocknix.HotkeyBinding, len(p.Hotkeys)); for k, v := range p.Hotkeys { out[k] = rocknix.HotkeyBinding{Code: v.Code, Modifier: v.Modifier} }; return out }(),
+			Player1Index:         req.Player1Index,
+			Player1Name:          req.Player1Name,
+			Player1SDLMapping:    req.Player1SDLMapping,
+			CustomMenuKeycode:    func() uint16 { p := m.cfg.EffectiveInputProfile(req.ControllerNames); if b := p.Hotkeys["open_menu"]; b.Code != 0 { return b.Code }; return uint16(m.cfg.CustomMenuKeycode) }(),
+			CustomHotkeys:        func() map[string]rocknix.HotkeyBinding { p := m.cfg.EffectiveInputProfile(req.ControllerNames); out := make(map[string]rocknix.HotkeyBinding, len(p.Hotkeys)); for k, v := range p.Hotkeys { out[k] = rocknix.HotkeyBinding{Code: v.Code, Modifier: v.Modifier} }; return out }(),
 			OnInGameMenu:         menuFn,
 			OnStateSaved:         onStateSaved,
 			OnSaveChanged:        onSaveChanged,

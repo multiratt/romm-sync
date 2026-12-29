@@ -58,6 +58,7 @@ type Config struct {
 	BIOSSyncMode          string                  `json:"bios_sync_mode"`      // "2way" | "download" | "off"
 	CustomMenuKeycode     int                     `json:"custom_menu_keycode"` // 0 = Auto all special keys
 	ActiveInputProfile    string                  `json:"active_input_profile,omitempty"`
+	P1ControllerMode      string                  `json:"p1_controller_mode,omitempty"` // "auto" (external first) | "0" | "1" | ...
 	InputProfiles         map[string]InputProfile `json:"input_profiles,omitempty"`
 	LogMaxSizeKB        int    `json:"log_max_size_kb"`     // 512 | 1024 | 2048 | 4096 | 8192
 	LogLevel            string `json:"log_level"`           // "normal" | "verbose"
