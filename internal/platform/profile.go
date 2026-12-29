@@ -12,6 +12,7 @@ const (
 	IDBatocera = "batocera"
 	IDArkOS    = "arkos"
 	IDMuOS     = "muos"
+	IDNextUI   = "nextui"
 )
 
 // Profile describes host CFW paths, launcher behavior, and updater asset matching.
@@ -28,6 +29,7 @@ type Profile struct {
 	RetroArchCfg    string
 	CoresDirs       []string
 	ESSystemsPaths  []string
+	JoypadDirs      []string
 	ControllerDB    string
 	GamelistSupport bool
 }
@@ -83,6 +85,8 @@ func DetectWith(env Env) Profile {
 
 	// 1. Explicit override (also set by each CFW launcher script).
 	switch normalizeID(env.Getenv("ROMM_PLATFORM")) {
+	case IDNextUI:
+		return nextUIProfile(env)
 	case IDMuOS:
 		return muOSProfile(env)
 	case IDKnulli:
@@ -97,6 +101,9 @@ func DetectWith(env Env) Profile {
 
 	// 2. /etc/os-release identification.
 	osRel := strings.ToLower(env.ReadFile("/etc/os-release"))
+	if strings.Contains(osRel, "nextui") || strings.Contains(osRel, "trimui") {
+		return nextUIProfile(env)
+	}
 	if strings.Contains(osRel, "muos") || strings.Contains(osRel, "mustardos") {
 		return muOSProfile(env)
 	}
@@ -114,6 +121,9 @@ func DetectWith(env Env) Profile {
 	}
 
 	// 3. Filesystem signatures.
+	if env.Stat("/mnt/SDCARD/.system") || env.Stat("/usr/trimui") {
+		return nextUIProfile(env)
+	}
 	if env.Stat("/opt/muos") || env.Stat("/mnt/mmc/MUOS") {
 		return muOSProfile(env)
 	}
@@ -149,6 +159,8 @@ func normalizeID(raw string) string {
 		return IDArkOS
 	case "muos", "mustardos":
 		return IDMuOS
+	case "nextui", "trimui":
+		return IDNextUI
 	default:
 		return ""
 	}
@@ -174,6 +186,7 @@ func rocknixProfile(env Env) Profile {
 		RetroArchCfg:    "/storage/.config/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/storage/.config/retroarch/cores", "/tmp/cores"},
 		ESSystemsPaths:  []string{"/storage/.config/emulationstation/es_systems.cfg", "/etc/emulationstation/es_systems.cfg"},
+		JoypadDirs:      []string{"/tmp/joypads"},
 		ControllerDB:    "/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt",
 		GamelistSupport: true,
 	}
@@ -193,6 +206,7 @@ func knulliProfile(_ Env, id, displayName string) Profile {
 		RetroArchCfg:    "/userdata/system/configs/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/userdata/system/configs/retroarch/cores", "/usr/lib/libretro"},
 		ESSystemsPaths:  []string{"/userdata/system/configs/emulationstation/es_systems.cfg", "/usr/share/emulationstation/es_systems.cfg"},
+		JoypadDirs:      []string{"/userdata/system/configs/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/userdata/system/configs/SDL-GameControllerDB/gamecontrollerdb.txt",
 		GamelistSupport: true,
 	}
@@ -221,6 +235,7 @@ func arkOSProfile(env Env) Profile {
 		RetroArchCfg:    "/home/ark/.config/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/home/ark/.config/retroarch/cores", "/home/ark/.config/retroarch32/cores"},
 		ESSystemsPaths:  []string{"/etc/emulationstation/es_systems.cfg"},
+		JoypadDirs:      []string{"/home/ark/.config/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/roms/ports/PortMaster/gamecontrollerdb.txt",
 		GamelistSupport: true,
 	}
@@ -253,7 +268,28 @@ func muOSProfile(env Env) Profile {
 		RetroArchCfg:    "/mnt/mmc/MUOS/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/mnt/mmc/MUOS/core", "/mnt/sdcard/MUOS/core", "/usr/lib/libretro"},
 		ESSystemsPaths:  nil,
+		JoypadDirs:      []string{"/mnt/mmc/MUOS/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/opt/muos/device/current/control/gamecontrollerdb.txt",
+		GamelistSupport: false,
+	}
+}
+
+func nextUIProfile(_ Env) Profile {
+	return Profile{
+		ID:              IDNextUI,
+		DisplayName:     "NextUI / TrimUI",
+		AssetKey:        "nextui",
+		RomsDir:         "/mnt/SDCARD/Roms",
+		SaveStatesDir:   "/mnt/SDCARD/Saves",
+		BIOSDir:         "/mnt/SDCARD/Bios",
+		LauncherPath:    "",
+		RetroArchBin:    "/usr/bin/retroarch",
+		RetroArch32Bin:  "",
+		RetroArchCfg:    "/mnt/SDCARD/.config/retroarch/retroarch.cfg",
+		CoresDirs:       []string{"/mnt/SDCARD/Cores", "/usr/trimui/lib/libretro", "/usr/lib/libretro"},
+		ESSystemsPaths:  nil,
+		JoypadDirs:      []string{"/mnt/SDCARD/.config/retroarch/autoconfig", "/tmp/joypads"},
+		ControllerDB:    "/mnt/SDCARD/Tools/gamecontrollerdb.txt",
 		GamelistSupport: false,
 	}
 }

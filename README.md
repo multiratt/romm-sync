@@ -11,6 +11,7 @@ Offline-first [RomM](https://github.com/rommapp/romm) client and RetroArch launc
 | **Knulli / Batocera** (`aarch64`) | `RomM-Sync-Knulli-aarch64.zip` | Preview (untested on hardware) | `/userdata/roms/tools/` |
 | **ArkOS / dArkOS** (`aarch64`) | `RomM-Sync-ArkOS-aarch64.zip` | Preview (untested on hardware) | `/roms/ports/` or `/roms2/ports/` |
 | **muOS / MustardOS** (`aarch64`) | `RomM-Sync-muOS-aarch64.muxapp` | Preview (untested on hardware) | Copy to `ARCHIVE/` and install via Archive Manager |
+| **NextUI / TrimUI** (`aarch64`) | `RomM-Sync-NextUI-aarch64.pak.zip` | Preview (untested on hardware) | Extract `RomM-Sync.pak/` into `SD_ROOT/Tools/<platform>/` |
 
 > Preview CFW packages share the same Go core and auto-detect CFW paths, dual-SD storage roots, RetroArch binaries/configs, and GitHub Release update assets (`ROMM_PLATFORM` can override detection). Feedback and device testing PRs are welcome!
 
@@ -52,6 +53,11 @@ Offline-first [RomM](https://github.com/rommapp/romm) client and RetroArch launc
 3. Open **Applications → Archive Manager** and install `RomM-Sync`.
 4. Launch **RomM-Sync** from **Applications**.
 
+### NextUI / TrimUI (`aarch64` — Preview)
+1. Download `RomM-Sync-NextUI-aarch64.pak.zip`.
+2. Extract the `RomM-Sync.pak/` folder into `SD_ROOT/Tools/<platform>/` on your SD card.
+3. Launch **RomM-Sync** from the **Tools** menu.
+
 ### Android (`arm64-v8a`)
 1. Install `romm-sync-android.apk` (`com.rommsync.app`, Android 8.0+).
 2. Install RetroArch (`com.retroarch.aarch64` recommended) and grant All Files Access when prompted.
@@ -71,7 +77,7 @@ UPDATE_REPO=owner/romm-sync make build-android-core build-android-apk
 ```
 
 Environment variables supported by `Makefile`:
-- `APP_VERSION` (default `0.7.0`)
+- `APP_VERSION` (default `0.7.1`)
 - `UPDATE_REPO` (`owner/repo` for GitHub Releases in-app updates)
 - `ANDROID_HOME` (default `$(HOME)/Android/Sdk`)
 - `ANDROID_NDK_HOME` (auto-detected under `$(ANDROID_HOME)/ndk/`)

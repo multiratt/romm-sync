@@ -155,6 +155,8 @@ func TestAssetNameForTarget(t *testing.T) {
 		"batocera": KnulliAssetName,
 		"arkos":    ArkOSAssetName,
 		"muos":     MuOSAssetName,
+		"nextui":   NextUIAssetName,
+		"trimui":   NextUIAssetName,
 		"unknown":  ROCKNIXAssetName,
 	}
 	for k, want := range cases {

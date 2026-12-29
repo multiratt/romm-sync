@@ -1,4 +1,4 @@
-.PHONY: test build-amd64 build-arm64 package package-rocknix package-knulli package-arkos package-muos package-handhelds build-android-core build-android-apk build-all clean
+.PHONY: test build-amd64 build-arm64 package package-rocknix package-knulli package-arkos package-muos package-nextui package-handhelds build-android-core build-android-apk build-all clean
 
 BINARY_NAME := romm-rocknix
 DIST_DIR := dist
@@ -7,9 +7,12 @@ ZIP_ROCKNIX := $(DIST_DIR)/RomM-Sync-ROCKNIX-aarch64.zip
 ZIP_KNULLI := $(DIST_DIR)/RomM-Sync-Knulli-aarch64.zip
 ZIP_ARKOS := $(DIST_DIR)/RomM-Sync-ArkOS-aarch64.zip
 MUXAPP_MUOS := $(DIST_DIR)/RomM-Sync-muOS-aarch64.muxapp
+PAK_NEXTUI := $(DIST_DIR)/RomM-Sync-NextUI-aarch64.pak.zip
 MUOS_STAGE := $(DIST_DIR)/muos-stage
 MUOS_APP_DIR := $(MUOS_STAGE)/mnt/mmc/MUOS/application/RomM-Sync
-APP_VERSION ?= 0.7.0
+NEXTUI_STAGE := $(DIST_DIR)/nextui-stage
+NEXTUI_PAK_DIR := $(NEXTUI_STAGE)/RomM-Sync.pak
+APP_VERSION ?= 0.7.1
 UPDATE_REPO ?=
 ANDROID_HOME ?= $(HOME)/Android/Sdk
 ANDROID_NDK_HOME ?= $(shell ls -d $(ANDROID_HOME)/ndk/* 2>/dev/null | sort -V | tail -n 1)
@@ -61,18 +64,29 @@ package-arkos: build-arm64
 
 package-muos: build-arm64
 	rm -rf $(MUOS_STAGE) $(MUXAPP_MUOS)
-	mkdir -p $(MUOS_APP_DIR)
+	mkdir -p $(MUOS_APP_DIR)/glyph
 	cp $(PKG_STAGE)/$(BINARY_NAME) $(MUOS_APP_DIR)/$(BINARY_NAME)
 	cp packaging/muos/mux_launch.sh $(MUOS_APP_DIR)/mux_launch.sh
 	cp packaging/muos/mux_launch.ini $(MUOS_APP_DIR)/mux_launch.ini
+	cp packaging/muos/glyph/app_icon.png $(MUOS_APP_DIR)/glyph/app_icon.png
 	cp packaging/rocknix/config.example.json $(MUOS_APP_DIR)/config.example.json
 	cp README.md $(MUOS_APP_DIR)/README.md
 	chmod +x $(MUOS_APP_DIR)/$(BINARY_NAME) $(MUOS_APP_DIR)/mux_launch.sh
 	cd $(MUOS_STAGE) && zip -r ../RomM-Sync-muOS-aarch64.muxapp mnt
 
+package-nextui: build-arm64
+	rm -rf $(NEXTUI_STAGE) $(PAK_NEXTUI)
+	mkdir -p $(NEXTUI_PAK_DIR)
+	cp $(PKG_STAGE)/$(BINARY_NAME) $(NEXTUI_PAK_DIR)/$(BINARY_NAME)
+	cp packaging/nextui/launch.sh $(NEXTUI_PAK_DIR)/launch.sh
+	cp packaging/rocknix/config.example.json $(NEXTUI_PAK_DIR)/config.example.json
+	cp README.md $(NEXTUI_PAK_DIR)/README.md
+	chmod +x $(NEXTUI_PAK_DIR)/$(BINARY_NAME) $(NEXTUI_PAK_DIR)/launch.sh
+	cd $(NEXTUI_STAGE) && zip -r ../RomM-Sync-NextUI-aarch64.pak.zip RomM-Sync.pak
+
 package: package-rocknix
 
-package-handhelds: package-rocknix package-knulli package-arkos package-muos
+package-handhelds: package-rocknix package-knulli package-arkos package-muos package-nextui
 
 build-android-core:
 	mkdir -p android/app/libs

@@ -30,6 +30,8 @@ func TestDetectExplicitOverride(t *testing.T) {
 		{"arkos", IDArkOS, "arkos"},
 		{"dArkOS", IDArkOS, "arkos"},
 		{"muos", IDMuOS, "muos"},
+		{"nextui", IDNextUI, "nextui"},
+		{"trimui", IDNextUI, "nextui"},
 	}
 	for _, tc := range cases {
 		p := DetectWith(Env{Getenv: mapEnv(map[string]string{"ROMM_PLATFORM": tc.envVal})})
@@ -73,6 +75,14 @@ func TestDetectOSReleaseAndSignatures(t *testing.T) {
 	})
 	if rk.ID != IDROCKNIX || rk.RomsDir != "/games-external/roms" || rk.LauncherPath != "/usr/bin/runemu.sh" {
 		t.Fatalf("unexpected ROCKNIX profile: %+v", rk)
+	}
+
+	// NextUI / TrimUI via signature
+	nx := DetectWith(Env{
+		Stat: mapStat("/mnt/SDCARD/.system"),
+	})
+	if nx.ID != IDNextUI || nx.RomsDir != "/mnt/SDCARD/Roms" || nx.AssetKey != "nextui" || len(nx.JoypadDirs) == 0 {
+		t.Fatalf("unexpected NextUI profile: %+v", nx)
 	}
 
 	// Default fallback preserves ROCKNIX compatibility

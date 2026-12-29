@@ -45,7 +45,7 @@ func ApplyZipUpdate(zipPath, appDir string) (string, error) {
 			continue
 		}
 		base := path.Base(clean)
-		if base == "romm-rocknix" && (clean == "romm-rocknix" || clean == "RomM-Sync/romm-rocknix" || strings.HasSuffix(clean, "/RomM-Sync/romm-rocknix")) {
+		if base == "romm-rocknix" && (clean == "romm-rocknix" || clean == "RomM-Sync/romm-rocknix" || clean == "RomM-Sync.pak/romm-rocknix" || strings.HasSuffix(clean, "/RomM-Sync/romm-rocknix") || strings.HasSuffix(clean, "/RomM-Sync.pak/romm-rocknix")) {
 			binFile = zf
 		} else if base == "RomM-Sync.sh" && (clean == "RomM-Sync.sh" || strings.HasSuffix(clean, "/RomM-Sync.sh")) {
 			shFile = zf

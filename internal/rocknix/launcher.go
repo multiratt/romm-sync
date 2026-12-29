@@ -859,16 +859,25 @@ func detectHotkeys() hotkeyConfig {
 		saveBtn:   "5",
 		loadBtn:   "4",
 	}
+	joypadDirs := platform.Detect().JoypadDirs
+	if len(joypadDirs) == 0 {
+		joypadDirs = []string{"/tmp/joypads"}
+	}
 	var candidates []string
+	hasDualSense := false
 	if data, err := os.ReadFile("/proc/bus/input/devices"); err == nil {
-		if strings.Contains(string(data), "Sony Interactive Entertainment DualSense Wireless Controller") {
-			candidates = append(candidates, "/tmp/joypads/Sony Interactive Entertainment DualSense Wireless Controller.cfg")
+		hasDualSense = strings.Contains(string(data), "Sony Interactive Entertainment DualSense Wireless Controller")
+	}
+	js0Name := detectJS0Name()
+	for _, dir := range joypadDirs {
+		if hasDualSense {
+			candidates = append(candidates, filepath.Join(dir, "Sony Interactive Entertainment DualSense Wireless Controller.cfg"))
 		}
+		if js0Name != "" {
+			candidates = append(candidates, filepath.Join(dir, js0Name+".cfg"))
+		}
+		candidates = append(candidates, filepath.Join(dir, "H700 Gamepad.cfg"))
 	}
-	if name := detectJS0Name(); name != "" {
-		candidates = append(candidates, filepath.Join("/tmp/joypads", name+".cfg"))
-	}
-	candidates = append(candidates, "/tmp/joypads/H700 Gamepad.cfg")
 
 	for _, cfgPath := range candidates {
 		if !fileExists(cfgPath) {

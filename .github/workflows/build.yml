@@ -8,7 +8,7 @@ on:
     branches: [ main ]
 
 jobs:
-  build:
+  handhelds:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,10 +31,10 @@ jobs:
           UPDATE_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.0"; fi
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.1"; fi
           APP_VERSION="$VER" make package-handhelds
 
-      - name: Upload artifacts
+      - name: Upload handheld artifacts
         uses: actions/upload-artifact@v4
         with:
           name: RomM-Sync-handhelds
@@ -43,23 +43,76 @@ jobs:
             dist/RomM-Sync-Knulli-aarch64.zip
             dist/RomM-Sync-ArkOS-aarch64.zip
             dist/RomM-Sync-muOS-aarch64.muxapp
+            dist/RomM-Sync-NextUI-aarch64.pak.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & gomobile
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+
+      - name: Build Android core & APK
+        env:
+          UPDATE_REPO: ${{ github.repository }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.1"; fi
+          APP_VERSION="$VER" make build-android-core
+          cd android && ./gradlew testDebugUnitTest assembleDebug
+          mkdir -p ../dist && cp app/build/outputs/apk/debug/app-debug.apk ../dist/romm-sync-android.apk
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RomM-Sync-android
+          path: dist/romm-sync-android.apk
+
+  release:
+    needs: [ handhelds, android ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p dist
+          find artifacts -type f -exec cp {} dist/ \;
           cd dist
           sha256sum \
-            RomM-Sync-ROCKNIX-aarch64.zip \
-            RomM-Sync-Knulli-aarch64.zip \
-            RomM-Sync-ArkOS-aarch64.zip \
-            RomM-Sync-muOS-aarch64.muxapp > SHA256SUMS.txt
-          gh release create "${GITHUB_REF_NAME}" \
+            romm-sync-android.apk \
             RomM-Sync-ROCKNIX-aarch64.zip \
             RomM-Sync-Knulli-aarch64.zip \
             RomM-Sync-ArkOS-aarch64.zip \
             RomM-Sync-muOS-aarch64.muxapp \
+            RomM-Sync-NextUI-aarch64.pak.zip > SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" \
+            romm-sync-android.apk \
+            RomM-Sync-ROCKNIX-aarch64.zip \
+            RomM-Sync-Knulli-aarch64.zip \
+            RomM-Sync-ArkOS-aarch64.zip \
+            RomM-Sync-muOS-aarch64.muxapp \
+            RomM-Sync-NextUI-aarch64.pak.zip \
             SHA256SUMS.txt \
             --title "RomM-Sync ${GITHUB_REF_NAME}" \
             --generate-notes
