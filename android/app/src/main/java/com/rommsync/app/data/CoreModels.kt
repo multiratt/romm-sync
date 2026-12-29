@@ -15,6 +15,7 @@ data class ConfigDTO(
     @SerialName("roms_dir") val romsDir: String = "",
     @SerialName("savestates_dir") val savestatesDir: String = "",
     @SerialName("bios_dir") val biosDir: String = "",
+    @SerialName("auto_sync_on_startup") val autoSyncOnStartup: Boolean = true,
     @SerialName("auto_sync_on_reconnect") val autoSyncOnReconnect: Boolean = true,
     @SerialName("auto_sync_on_play") val autoSyncOnPlay: Boolean = true,
     @SerialName("sync_policy") val syncPolicy: String = "newest_wins",
@@ -41,6 +42,7 @@ data class ConfigDTO(
 @Serializable
 data class ConfigPatchDTO(
     @SerialName("device_name") val deviceName: String? = null,
+    @SerialName("auto_sync_on_startup") val autoSyncOnStartup: Boolean? = null,
     @SerialName("auto_sync_on_reconnect") val autoSyncOnReconnect: Boolean? = null,
     @SerialName("auto_sync_on_play") val autoSyncOnPlay: Boolean? = null,
     @SerialName("sync_policy") val syncPolicy: String? = null,

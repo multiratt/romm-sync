@@ -278,3 +278,35 @@ func TestExportRetroArchConfigZipRoundTrip(t *testing.T) {
 		t.Fatalf("expected 5 files including shader, got %+v", res2)
 	}
 }
+
+func TestUserOverridesMergeIntoUserEditedSessionConfig(t *testing.T) {
+	tmp := t.TempDir()
+	storageRoot := filepath.Join(tmp, "RomM-Sync")
+	raRoot := filepath.Join(tmp, "RetroArch")
+	cfgPath := SessionConfigPath(storageRoot)
+
+	// User edits session cfg AND adds fastforward_ratio in user-overrides.cfg.
+	_ = SaveRetroArchConfigFile(storageRoot, raRoot, cfgPath, `video_driver = "vulkan"`+"\n"+`#include "/old/retroarch.cfg"`+"\n")
+	_ = SaveRetroArchConfigFile(storageRoot, raRoot, UserOverridesConfigPath(storageRoot), `fastforward_ratio = "3.000000"`+"\n"+`video_driver = "gl"`+"\n")
+
+	if err := WriteManagedAndroidRetroArchConfigWithOpts(
+		cfgPath,
+		filepath.Join(storageRoot, "roms", "gb"),
+		filepath.Join(storageRoot, "savestates", "gb"),
+		filepath.Join(storageRoot, "bios"),
+		"com.retroarch.aarch64",
+		false,
+		AndroidRetroArchOptions{},
+	); err != nil {
+		t.Fatalf("WriteManagedAndroidRetroArchConfigWithOpts: %v", err)
+	}
+	gotBytes, _ := os.ReadFile(cfgPath)
+	got := string(gotBytes)
+	if !strings.Contains(got, `fastforward_ratio = "3.000000"`) {
+		t.Fatalf("expected fastforward_ratio merged from user-overrides.cfg:\n%s", got)
+	}
+	// Existing session cfg value takes precedence over user-overrides.cfg.
+	if !strings.Contains(got, `video_driver = "vulkan"`) || strings.Contains(got, `video_driver = "gl"`) {
+		t.Fatalf("expected session cfg video_driver=vulkan to stay dominant:\n%s", got)
+	}
+}

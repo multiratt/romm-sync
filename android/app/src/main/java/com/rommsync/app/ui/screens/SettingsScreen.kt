@@ -537,6 +537,11 @@ fun SettingsScreen(
             when (tab) {
                 0 -> {
                     item {
+                        SwitchRow("Auto-Sync on App Start", "Refresh catalog, BIOS, and saves when the app opens", config.autoSyncOnStartup) {
+                            onUpdateConfig(ConfigPatchDTO(autoSyncOnStartup = it))
+                        }
+                    }
+                    item {
                         SwitchRow("Auto-Sync on Play", "Sync before launch, live during play, and after exit", config.autoSyncOnPlay) {
                             onUpdateConfig(ConfigPatchDTO(autoSyncOnPlay = it))
                         }
@@ -831,6 +836,31 @@ fun SettingsScreen(
                         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("RetroArch Config & Fix Pack Import", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                if (!manageRetroArchConfig) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(RommColors.BadgeLocal.copy(alpha = 0.16f))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            "Custom Session Config is OFF — RetroArch will ignore user-overrides.cfg and retroarch-session.cfg.",
+                                            color = RommColors.BadgeLocal,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Button(
+                                            onClick = { onSetManageRetroArchConfig(true) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 32.dp),
+                                        ) {
+                                            Text("Enable", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
                                 Text(
                                     "Edit RetroArch core options (.opt), per-core/per-game overrides (.cfg), or RomM-Sync's user-overrides.cfg directly. You can also import a .zip fix pack (configs, shaders, overlays, BIOS, or .so cores).",
                                     color = RommColors.TextMuted,

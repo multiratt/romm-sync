@@ -224,6 +224,7 @@ func (e *Engine) GetConfigJSON() (string, error) {
 		RomsDir:             c.RomsDir,
 		SaveStatesDir:       c.SaveStatesDir,
 		BIOSDir:             c.BIOSDir,
+		AutoSyncOnStartup:   c.AutoSyncOnStartup,
 		AutoSyncOnReconnect: c.AutoSyncOnReconnect,
 		AutoSyncOnPlay:      c.AutoSyncOnPlay,
 		SyncPolicy:          c.SyncPolicy,
@@ -258,6 +259,9 @@ func (e *Engine) UpdateConfigJSON(patchJSON string) (string, error) {
 	e.mu.Lock()
 	if p.DeviceName != nil && strings.TrimSpace(*p.DeviceName) != "" {
 		e.cfg.DeviceName = strings.TrimSpace(*p.DeviceName)
+	}
+	if p.AutoSyncOnStartup != nil {
+		e.cfg.AutoSyncOnStartup = *p.AutoSyncOnStartup
 	}
 	if p.AutoSyncOnReconnect != nil {
 		e.cfg.AutoSyncOnReconnect = *p.AutoSyncOnReconnect
@@ -758,10 +762,12 @@ func (e *Engine) ListRecentGamesJSON(limit int) (string, error) {
 		}
 		isLocal := !rg.IsFromOtherDevice
 		badge := "SYNC"
-		if !rg.IsLocal {
-			badge = "SERVER"
+		if rg.CachedOffline {
+			badge = "OFFLINE"
 		} else if rg.IsFromOtherDevice {
 			badge = "OTHER"
+		} else if !rg.IsLocal {
+			badge = "CLOUD"
 		}
 		kind := "play"
 		if rg.HasServerState {

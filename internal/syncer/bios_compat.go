@@ -191,8 +191,12 @@ func FormatDeviceLabel(name, platform, client string) string {
 		}
 		return "Web"
 	}
-	for _, prefix := range []string{"Anbernic ", "Powkiddy ", "Trimui ", "Retroid ", "Miyoo "} {
-		if strings.HasPrefix(n, prefix) && len(n) > len(prefix) {
+	for _, prefix := range []string{
+		"Samsung Galaxy ", "Samsung ",
+		"Anbernic ", "Powkiddy ", "Trimui ", "Retroid ", "Miyoo ",
+		"Google ", "Apple ", "Xiaomi ", "OnePlus ",
+	} {
+		if strings.HasPrefix(strings.ToLower(n), strings.ToLower(prefix)) && len(n) > len(prefix) {
 			n = strings.TrimSpace(n[len(prefix):])
 			break
 		}
@@ -200,7 +204,7 @@ func FormatDeviceLabel(name, platform, client string) string {
 	if n == "" {
 		return ""
 	}
-	return truncateLabel(n, 18)
+	return truncateLabel(n, 36)
 }
 
 func truncateLabel(s string, maxLen int) string {

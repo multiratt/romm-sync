@@ -277,6 +277,8 @@ func WriteManagedAndroidRetroArchConfigWithOpts(cfgPath, saveDir, stateDir, bios
 				"log_dir":             logDir,
 			}
 			merged := mergeSessionConfigDynamicKeys(string(existing), dynamic, baseCfg)
+			storageRoot := filepath.Dir(filepath.Dir(cfgPath))
+			merged = mergeMissingOverridesBeforeInclude(merged, ReadUserOverridesLines(storageRoot))
 			return emu.WriteFileAtomic(cfgPath, []byte(merged), 0o644)
 		}
 	}

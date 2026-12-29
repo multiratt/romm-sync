@@ -259,7 +259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             refreshOnlineAndDashboard()
             refreshLists()
-            if (_state.value.dashboard.online) {
+            if (_state.value.dashboard.online && _state.value.config.autoSyncOnStartup) {
                 runCatching {
                     RommCoreRepository.refreshCatalog {}
                     refreshLists()
@@ -707,7 +707,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     out.stateLoadFailed -> out.diagMessage.ifBlank { "Save state failed to load" }
                     out.offline -> "Offline session saved (${out.queued} queued)"
                     out.errors.isNotEmpty() -> "Session synced with warnings: ${out.errors.first()}"
-                    else -> "Session synced: ↑${out.uploaded} ↓${out.downloaded}"
+                    else -> "Session synced"
                 }
                 val diagAlert = if (out.stateLoadFailed || out.coreMissing) {
                     SessionDiagAlert(

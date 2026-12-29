@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -48,12 +49,14 @@ import com.rommsync.app.ui.components.formatTimestamp
 import com.rommsync.app.ui.components.playActionLabel
 import com.rommsync.app.ui.components.playModeShortLabel
 import com.rommsync.app.ui.theme.RommColors
+import com.rommsync.app.viewmodel.DownloadProgressState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecentScreen(
     entries: List<RecentGameDTO>,
     playButtonMode: String,
+    downloadProgress: DownloadProgressState?,
     isLandscape: Boolean,
     onOpenGame: (Int) -> Unit,
     onContinuePlay: (RecentGameDTO) -> Unit,
@@ -109,15 +112,25 @@ fun RecentScreen(
                     color = RommColors.TextMuted,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                val activeDl = downloadProgress?.takeIf { it.romId == selected.romId }
+                val dlPct = activeDl?.let { if (it.fraction >= 0f) "Downloading ${(it.fraction * 100f).toInt()}%" else "Downloading..." }
                 Button(
                     onClick = { onContinuePlay(selected) },
+                    enabled = activeDl == null,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                 ) {
                     Text(
-                        playActionLabel(if (selected.downloaded) "Continue Playing" else "Download & Play", playButtonMode),
+                        dlPct ?: playActionLabel(if (selected.downloaded) "Continue Playing" else "Download & Play", playButtonMode),
                         textAlign = TextAlign.Center,
                     )
+                }
+                if (activeDl != null) {
+                    if (activeDl.fraction >= 0f) {
+                        LinearProgressIndicator(progress = { activeDl.fraction }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 OutlinedButton(
                     onClick = { onOpenGame(selected.romId) },
@@ -181,13 +194,16 @@ fun RecentScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val activeDlP = downloadProgress?.takeIf { it.romId == selected.romId }
+                        val dlPctP = activeDlP?.let { if (it.fraction >= 0f) "Downloading ${(it.fraction * 100f).toInt()}%" else "Downloading..." }
                         Button(
                             onClick = { onContinuePlay(selected) },
+                            enabled = activeDlP == null,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f).heightIn(min = 42.dp),
                         ) {
                             Text(
-                                if (selected.downloaded) "Continue Playing" else "Download & Play",
+                                dlPctP ?: if (selected.downloaded) "Continue Playing" else "Download & Play",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 softWrap = false,
@@ -199,6 +215,14 @@ fun RecentScreen(
                             modifier = Modifier.heightIn(min = 42.dp),
                         ) {
                             Text("Details", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    val activeDlBar = downloadProgress?.takeIf { it.romId == selected.romId }
+                    if (activeDlBar != null) {
+                        if (activeDlBar.fraction >= 0f) {
+                            LinearProgressIndicator(progress = { activeDlBar.fraction }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }

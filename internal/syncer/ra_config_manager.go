@@ -1030,3 +1030,57 @@ func ExportRetroArchConfigZip(storageRoot, raRoot, outZipPath, mode string) (*Zi
 	log.Printf("ExportRetroArchConfigZip: %s (%d files, %d bytes, mode=%s)", outZipPath, len(files), actualBytes, mode)
 	return res, nil
 }
+
+// mergeMissingOverridesBeforeInclude appends key/value lines from userOverrides that are not
+// already present in cfgText, inserting them before #include so first-key-wins rules hold.
+func mergeMissingOverridesBeforeInclude(cfgText string, userOverrides []string) string {
+	if len(userOverrides) == 0 {
+		return cfgText
+	}
+	rawLines := strings.Split(strings.ReplaceAll(cfgText, "\r\n", "\n"), "\n")
+	existingKeys := make(map[string]bool)
+	insertIdx := len(rawLines)
+	for i, line := range rawLines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#include ") && insertIdx == len(rawLines) {
+			insertIdx = i
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if eq := strings.IndexByte(trimmed, '='); eq > 0 {
+			existingKeys[strings.ToLower(strings.TrimSpace(trimmed[:eq]))] = true
+		}
+	}
+	var toAdd []string
+	for _, line := range userOverrides {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		eq := strings.IndexByte(trimmed, '=')
+		if eq <= 0 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(trimmed[:eq]))
+		if existingKeys[k] {
+			continue
+		}
+		existingKeys[k] = true
+		toAdd = append(toAdd, trimmed)
+	}
+	if len(toAdd) == 0 {
+		return cfgText
+	}
+	merged := make([]string, 0, len(rawLines)+len(toAdd)+2)
+	merged = append(merged, rawLines[:insertIdx]...)
+	merged = append(merged, "", "# User overrides merged from user-overrides.cfg")
+	merged = append(merged, toAdd...)
+	merged = append(merged, rawLines[insertIdx:]...)
+	out := strings.Join(merged, "\n")
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out
+}

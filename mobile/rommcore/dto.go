@@ -19,6 +19,7 @@ type ConfigDTO struct {
 	RomsDir            string            `json:"roms_dir"`
 	SaveStatesDir      string            `json:"savestates_dir"`
 	BIOSDir            string            `json:"bios_dir"`
+	AutoSyncOnStartup   bool             `json:"auto_sync_on_startup"`
 	AutoSyncOnReconnect bool             `json:"auto_sync_on_reconnect"`
 	AutoSyncOnPlay     bool              `json:"auto_sync_on_play"`
 	SyncPolicy         string            `json:"sync_policy"`
@@ -44,6 +45,7 @@ type ConfigDTO struct {
 
 type ConfigPatchDTO struct {
 	DeviceName          *string `json:"device_name,omitempty"`
+	AutoSyncOnStartup   *bool   `json:"auto_sync_on_startup,omitempty"`
 	AutoSyncOnReconnect *bool   `json:"auto_sync_on_reconnect,omitempty"`
 	AutoSyncOnPlay      *bool   `json:"auto_sync_on_play,omitempty"`
 	SyncPolicy          *string `json:"sync_policy,omitempty"`
