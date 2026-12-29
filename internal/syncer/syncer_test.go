@@ -1800,4 +1800,77 @@ func TestBuildRecentGamesNewerServerClearsLocalDeviceAndUsesLabels(t *testing.T)
 	}
 }
 
+func TestBuildRecentGamesMatchesSelfByDeviceName(t *testing.T) {
+	tLocal := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	tSelfOldID := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	tOther := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	oldID := "old-uuid"
+	otherID := "dev-other"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/devices", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]romm.DeviceSchema{
+			{DeviceID: oldID, Name: "Handheld B"},
+			{DeviceID: otherID, Name: "Handheld A"},
+		})
+	})
+	mux.HandleFunc("GET /api/play-sessions", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]romm.PlaySessionSchema{})
+	})
+	mux.HandleFunc("GET /api/saves", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]romm.SaveSchema{
+			{ID: 1, RomID: 41, FileName: "S.srm", Slot: strPtr("autosave"), UpdatedAt: tSelfOldID, OriginDeviceID: &oldID},
+			{ID: 2, RomID: 42, FileName: "O.srm", Slot: strPtr("autosave"), UpdatedAt: tOther, OriginDeviceID: &otherID},
+			{ID: 3, RomID: 43, FileName: "L2.srm", Slot: strPtr("autosave"), UpdatedAt: tSelfOldID, Labels: []string{"dev:handheld b"}},
+		})
+	})
+	mux.HandleFunc("GET /api/states", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]romm.StateSchema{})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	cfg := config.Default(tmp)
+	cfg.DeviceID = "new-uuid"
+	cfg.DeviceName = "Handheld B"
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.UpsertRoms([]store.Rom{
+		{ID: 40, PlatformID: 1, PlatformSlug: "gba", Name: "Local Only"},
+		{ID: 41, PlatformID: 1, PlatformSlug: "gba", Name: "Same Name Old ID"},
+		{ID: 42, PlatformID: 1, PlatformSlug: "gba", Name: "Other Device Game"},
+		{ID: 43, PlatformID: 1, PlatformSlug: "gba", Name: "Same Name Label Only"},
+	})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 40, PlatformDir: "gba", LocalPath: filepath.Join(tmp, "L.gba"), RomStem: "L", LastPlayedAt: tLocal.Format(time.RFC3339)})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 41, PlatformDir: "gba", LocalPath: filepath.Join(tmp, "S.gba"), RomStem: "S", LastPlayedAt: tLocal.Format(time.RFC3339)})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 42, PlatformDir: "gba", LocalPath: filepath.Join(tmp, "O.gba"), RomStem: "O", LastPlayedAt: tLocal.Format(time.RFC3339)})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 43, PlatformDir: "gba", LocalPath: filepath.Join(tmp, "L2.gba"), RomStem: "L2", LastPlayedAt: tLocal.Format(time.RFC3339)})
+
+	mgr := NewManager(cfg, romm.NewClient(srv.URL, false), st)
+	entries, err := mgr.BuildRecentGames(context.Background(), true, 10)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("BuildRecentGames: err=%v entries=%+v", err, entries)
+	}
+	byID := map[int]RecentGameEntry{}
+	for _, e := range entries {
+		byID[e.Rom.ID] = e
+	}
+	if byID[40].IsFromOtherDevice || byID[40].SourceDevice != "Handheld B" {
+		t.Fatalf("rom 40 expected self 'Handheld B', got %+v", byID[40])
+	}
+	if byID[41].IsFromOtherDevice || byID[41].SourceDevice != "Handheld B" {
+		t.Fatalf("rom 41 expected self 'Handheld B' (matched by name), got %+v", byID[41])
+	}
+	if !byID[42].IsFromOtherDevice || byID[42].SourceDevice != "Handheld A" {
+		t.Fatalf("rom 42 expected other 'Handheld A', got %+v", byID[42])
+	}
+	if byID[43].IsFromOtherDevice || byID[43].SourceDevice != "Handheld B" {
+		t.Fatalf("rom 43 expected self 'Handheld B' (matched by label), got %+v", byID[43])
+	}
+}
+
 func strPtr(s string) *string { return &s }

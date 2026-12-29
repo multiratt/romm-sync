@@ -324,6 +324,7 @@ fun AdaptiveAppShell(
                     RootTab.RECENT -> RecentScreen(
                         entries = ui.recentGames,
                         playButtonMode = ui.config.playButtonMode,
+                        deviceName = ui.config.deviceName,
                         downloadProgress = ui.downloadProgress,
                         isLandscape = isLandscape,
                         onOpenGame = { vm.openGameDetail(it) },

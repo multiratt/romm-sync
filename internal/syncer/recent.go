@@ -235,6 +235,13 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		}
 	}
 
+	myDevName := strings.TrimSpace(m.cfg.DeviceName)
+	myDevFormatted := FormatDeviceLabel(myDevName, "", "")
+	selfDisplay := myDevName
+	if selfDisplay == "" {
+		selfDisplay = "This Device"
+	}
+
 	// 1. Always merge locally played games on this device.
 	locals, _ := m.store.ListLocalRomsByLastPlayed(limit)
 	for _, lr := range locals {
@@ -243,7 +250,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		if slot == "" {
 			slot = m.cfg.DefaultSaveSlot
 		}
-		merge(lr.RomID, ts, "This Device", m.cfg.DeviceID, slot, false, false, false)
+		merge(lr.RomID, ts, selfDisplay, m.cfg.DeviceID, slot, false, false, false)
 	}
 
 	if online && m.client != nil {
@@ -264,7 +271,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		}
 		labelDevice := func(devID string, labels []string, isBrowser bool) string {
 			if devID != "" && devID == m.cfg.DeviceID {
-				return "This Device"
+				return selfDisplay
 			}
 			if len(labels) > 0 {
 				if lbl := ParseCompatLabels(labels).DeviceName; lbl != "" {
@@ -399,19 +406,39 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		list = list[:limit]
 	}
 
-	myDevName := FormatDeviceLabel(m.cfg.DeviceName, "", "")
+	isSelfDevice := func(devID, devName string) bool {
+		if devID != "" && devID == m.cfg.DeviceID {
+			return true
+		}
+		d := strings.TrimSpace(devName)
+		if d == "" {
+			return false
+		}
+		if d == "This Device" {
+			return true
+		}
+		if myDevName != "" && strings.EqualFold(d, myDevName) {
+			return true
+		}
+		if myDevFormatted != "" && strings.EqualFold(d, myDevFormatted) {
+			return true
+		}
+		return false
+	}
 	out := make([]RecentGameEntry, 0, len(list))
 	for _, a := range list {
 		romObj, ok := m.resolveRomForRecent(ctx, online, a.romID)
 		if !ok || romObj == nil {
 			continue
 		}
-		isSelf := (a.sourceDeviceID != "" && a.sourceDeviceID == m.cfg.DeviceID) || a.sourceDevice == "This Device"
-		other := !isSelf && (a.sourceDeviceID != "" || (a.sourceDevice != "" && a.sourceDevice != myDevName) || (!romObj.IsLocal && (a.hasServerSave || a.hasServerState)))
+		isSelf := isSelfDevice(a.sourceDeviceID, a.sourceDevice)
+		other := !isSelf && (a.sourceDeviceID != "" || a.sourceDevice != "" || (!romObj.IsLocal && (a.hasServerSave || a.hasServerState)))
 		dev := a.sourceDevice
-		if dev == "" {
+		if isSelf {
+			dev = selfDisplay
+		} else if dev == "" {
 			if romObj.IsLocal {
-				dev = "This Device"
+				dev = selfDisplay
 			} else {
 				dev = "Other Device"
 			}

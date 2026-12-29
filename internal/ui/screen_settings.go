@@ -230,7 +230,6 @@ func (a *App) settingsItems() []settingItem {
 			{id: "setup", label: "Server / Login Setup (QR or Device)", val: "Open Setup"},
 			{id: "skip_tls", label: "Skip TLS Verification", val: boolTxt(a.cfg.InsecureSkipVerify)},
 			{id: "log_level", label: "Debug Log Level", val: logLevelVal},
-			{id: "auto_update", label: "Auto-Check Updates on Start", val: boolTxt(a.cfg.AutoCheckUpdates)},
 			{id: "check_update", label: "Check / Update App", val: "v" + version.AppVersion},
 			{id: "view_logs", label: "View App & Debug Logs", val: viewLogVal},
 			{id: "logout", label: "Logout from Server", val: logoutVal, warn: true},
@@ -540,8 +539,6 @@ func (a *App) activateSettingByID(id string) {
 		a.settings.history = hist
 		a.settings.showHistory = true
 		return
-	case "auto_update":
-		a.cfg.AutoCheckUpdates = !a.cfg.AutoCheckUpdates
 	case "check_update":
 		a.showToast("Checking GitHub for updates...", colMuted, 2*time.Second)
 		go a.checkForAppUpdate(true)

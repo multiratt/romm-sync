@@ -152,6 +152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingLaunchIntent: Intent? = null
     private var retriedBounceLaunch: Boolean = false
     private var lastOnlineCheckAtMs: Long = 0L
+    private var lastUpdateCheckAtMs: Long = 0L
+    private var periodicUpdateJob: Job? = null
+    private val updateCheckIntervalMs: Long = 15L * 60L * 1000L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
@@ -176,6 +179,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        periodicUpdateJob?.cancel()
+        periodicUpdateJob = null
         networkCallback?.let { cb ->
             runCatching {
                 val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -240,9 +245,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (cfg.isConfigured) {
                     loadInitialData()
                 }
-                if (cfg.autoCheckUpdates) {
-                    checkForUpdates(manual = false)
-                }
+                checkForUpdates(manual = false)
+                startPeriodicUpdateChecks()
             }.onFailure { err ->
                 _state.update {
                     it.copy(
@@ -285,14 +289,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastOnlineCheckAtMs = System.currentTimeMillis()
                 val dash = RommCoreRepository.getDashboard()
                 val conflicts = RommCoreRepository.listConflicts()
+                val hadStaleOfflineBadge = dash.online && _state.value.recentGames.any { it.badge == "OFFLINE" }
                 _state.update { it.copy(dashboard = dash, conflicts = conflicts) }
+                var syncedChanges = false
                 if (triggerReconnectSync && status.changed && _state.value.config.autoSyncOnReconnect && dash.pendingCount > 0) {
                     runCatching {
                         val res = RommCoreRepository.syncAll {}
                         if (res.uploaded > 0 || res.downloaded > 0 || res.conflicts.isNotEmpty()) {
-                            refreshLists()
+                            syncedChanges = true
                         }
                     }
+                }
+                if (status.changed || hadStaleOfflineBadge || syncedChanges) {
+                    refreshLists()
                 }
             }
         }
@@ -658,6 +667,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!cur.dashboard.online || System.currentTimeMillis() - lastOnlineCheckAtMs > 15_000L) {
                     refreshOnlineAndDashboard(triggerReconnectSync = true)
                 }
+            }
+            if (cur.initialized && !cur.updateCheckBusy && !cur.showUpdatePopup &&
+                System.currentTimeMillis() - lastUpdateCheckAtMs >= updateCheckIntervalMs
+            ) {
+                checkForUpdates(manual = false)
             }
             if (cur.activeTab == RootTab.SETTINGS) {
                 refreshRequiredCores(silent = true)
@@ -1495,7 +1509,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startPeriodicUpdateChecks() {
+        if (periodicUpdateJob?.isActive == true) return
+        periodicUpdateJob = viewModelScope.launch {
+            while (true) {
+                delay(updateCheckIntervalMs)
+                val cur = _state.value
+                if (!cur.updateCheckBusy && !cur.showUpdatePopup) {
+                    checkForUpdates(manual = false)
+                }
+            }
+        }
+    }
+
     fun checkForUpdates(manual: Boolean) {
+        lastUpdateCheckAtMs = System.currentTimeMillis()
         viewModelScope.launch {
             if (manual) {
                 _state.update { it.copy(updateCheckBusy = true, updateStatusText = "Checking GitHub Releases...") }

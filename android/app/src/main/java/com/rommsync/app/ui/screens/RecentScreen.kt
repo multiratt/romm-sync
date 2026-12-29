@@ -47,7 +47,6 @@ import com.rommsync.app.ui.components.PlatformBadgePill
 import com.rommsync.app.ui.components.SyncBadgePill
 import com.rommsync.app.ui.components.formatTimestamp
 import com.rommsync.app.ui.components.playActionLabel
-import com.rommsync.app.ui.components.playModeShortLabel
 import com.rommsync.app.ui.theme.RommColors
 import com.rommsync.app.viewmodel.DownloadProgressState
 
@@ -56,6 +55,7 @@ import com.rommsync.app.viewmodel.DownloadProgressState
 fun RecentScreen(
     entries: List<RecentGameDTO>,
     playButtonMode: String,
+    deviceName: String = "",
     downloadProgress: DownloadProgressState?,
     isLandscape: Boolean,
     onOpenGame: (Int) -> Unit,
@@ -81,6 +81,7 @@ fun RecentScreen(
                         item = item,
                         highlighted = selected.romId == item.romId,
                         coverSizeDp = 52,
+                        deviceName = deviceName,
                         onClick = { selected = item },
                     )
                 }
@@ -108,7 +109,7 @@ fun RecentScreen(
                     SyncBadgePill(selected.badge)
                 }
                 Text(
-                    "Last played: ${formatTimestamp(selected.lastPlayedMs)}\nDevice: ${selected.sourceDevice.ifBlank { "This Device" }}",
+                    "Last played: ${formatTimestamp(selected.lastPlayedMs)}\nDevice: ${selected.sourceDevice.ifBlank { deviceName.ifBlank { "This Device" } }}",
                     color = RommColors.TextMuted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -152,6 +153,7 @@ fun RecentScreen(
                         item = item,
                         highlighted = selected.romId == item.romId,
                         coverSizeDp = 48,
+                        deviceName = deviceName,
                         onClick = { selected = item },
                     )
                 }
@@ -180,14 +182,6 @@ fun RecentScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            playModeShortLabel(playButtonMode),
-                            color = RommColors.TextMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(start = 8.dp),
                         )
                     }
                     Row(
@@ -237,6 +231,7 @@ private fun RecentCard(
     item: RecentGameDTO,
     highlighted: Boolean,
     coverSizeDp: Int,
+    deviceName: String = "",
     onClick: () -> Unit,
 ) {
     Card(
@@ -273,7 +268,7 @@ private fun RecentCard(
                     SyncBadgePill(item.badge)
                 }
                 Text(
-                    "${formatTimestamp(item.lastPlayedMs)} · ${item.sourceDevice.ifBlank { "This Device" }}",
+                    "${formatTimestamp(item.lastPlayedMs)} · ${item.sourceDevice.ifBlank { deviceName.ifBlank { "This Device" } }}",
                     color = if (item.isLocalDevice) RommColors.TextMuted else RommColors.Primary,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,

@@ -119,8 +119,9 @@ type App struct {
 	imgCache       map[string]image.Image
 	inFlightCovers map[int]bool
 	coverSem       chan struct{}
-	lastProbe      time.Time
-	lastStatusTick time.Time
+	lastProbe       time.Time
+	lastStatusTick  time.Time
+	lastUpdateCheck time.Time
 	battery        *rocknix.BatteryMonitor
 	dirty          bool
 
@@ -265,9 +266,8 @@ func (a *App) Run() error {
 	if a.cfg.IsConfigured() {
 		go a.probeAndMaybeSync(true)
 	}
-	if a.cfg.AutoCheckUpdates {
-		go a.checkForAppUpdate(false)
-	}
+	a.lastUpdateCheck = time.Now()
+	go a.checkForAppUpdate(false)
 
 	for a.running {
 		// Apply any thread-safe navigation requests from background goroutines.
@@ -299,6 +299,12 @@ func (a *App) Run() error {
 		if (a.cfg.ShowHeaderClock || a.cfg.ShowHeaderBattery) && time.Since(a.lastStatusTick) >= 15*time.Second {
 			a.lastStatusTick = time.Now()
 			a.markDirty()
+		}
+
+		// Background update check every 15 minutes while app stays open.
+		if time.Since(a.lastUpdateCheck) >= 15*time.Minute && !a.isBusy() && a.updateModal == nil {
+			a.lastUpdateCheck = time.Now()
+			go a.checkForAppUpdate(false)
 		}
 
 		now := a.display.Lib.GetTicks()

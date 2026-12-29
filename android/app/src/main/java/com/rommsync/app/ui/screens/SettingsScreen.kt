@@ -905,13 +905,6 @@ fun SettingsScreen(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier.heightIn(min = 42.dp),
                                     ) { Text("Refresh") }
-                                    if (selectedRetroArchPkg.isNotBlank()) {
-                                        OutlinedButton(
-                                            onClick = onOpenRetroArch,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier.heightIn(min = 42.dp),
-                                        ) { Text("Open RetroArch") }
-                                    }
                                 }
                             }
                         }
@@ -1227,13 +1220,6 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                    }
-                    item {
-                        SwitchRow(
-                            "Auto-Check Updates on Startup",
-                            "Notify on app launch when a newer GitHub Release is available",
-                            config.autoCheckUpdates,
-                        ) { onUpdateConfig(ConfigPatchDTO(autoCheckUpdates = it)) }
                     }
                     if (latestRelease?.notes?.isNotBlank() == true) {
                         item {
