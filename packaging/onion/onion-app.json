@@ -1,0 +1,6 @@
+{
+  "label": "RomM-Sync",
+  "icon": "",
+  "launch": "launch.sh",
+  "description": "Offline-first RomM client & save sync"
+}

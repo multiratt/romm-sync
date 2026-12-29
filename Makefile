@@ -102,7 +102,7 @@ package-nextui: build-arm64
 package-onion: build-armv7
 	rm -f $(ZIP_ONION)
 	cp packaging/onion/launch.sh $(ONION_APP_DIR)/launch.sh
-	cp packaging/onion/config.json $(ONION_APP_DIR)/config.json
+	cp packaging/onion/onion-app.json $(ONION_APP_DIR)/config.json
 	cp packaging/rocknix/config.example.json $(ONION_APP_DIR)/app/config.example.json
 	cp README.md $(ONION_APP_DIR)/README.md
 	chmod +x $(ONION_APP_DIR)/launch.sh
