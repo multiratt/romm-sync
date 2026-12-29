@@ -1,0 +1,28 @@
+{
+  "version": 4,
+  "name": "romm-sync.zip",
+  "items": [
+    "RomM-Sync.sh",
+    "RomM-Sync"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "RomM-Sync",
+    "porter": [
+      "RomM-Sync Contributors"
+    ],
+    "desc": "Offline-first RomM client with cross-device battery save, save state, and BIOS sync for Linux retro handhelds.",
+    "inst": "Launch from Ports and pair with your RomM server using QR code, pairing code, or username/password.",
+    "genres": [
+      "other"
+    ],
+    "image": {},
+    "rtr": false,
+    "exp": false,
+    "runtime": [],
+    "reqs": [],
+    "arch": [
+      "aarch64"
+    ]
+  }
+}

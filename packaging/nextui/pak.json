@@ -1,0 +1,12 @@
+{
+  "name": "RomM-Sync",
+  "type": "TOOL",
+  "description": "Offline-first RomM client with cross-device save & state sync and RetroArch launcher.",
+  "author": "RomM-Sync Contributors",
+  "version": "v0.7.3",
+  "repo_url": "",
+  "release_filename": "RomM-Sync-NextUI-aarch64.pak.zip",
+  "platform_dir": "Tools",
+  "categories": ["ROM Management", "Utilities"],
+  "requires_network": false
+}

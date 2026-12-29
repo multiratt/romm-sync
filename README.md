@@ -89,11 +89,16 @@ UPDATE_REPO=owner/romm-sync make build-android-core build-android-apk
 ```
 
 Environment variables supported by `Makefile`:
-- `APP_VERSION` (default `0.7.2`)
+- `APP_VERSION` (default `0.7.3`)
 - `UPDATE_REPO` (`owner/repo` for GitHub Releases in-app updates)
 - `ANDROID_HOME` (default `$(HOME)/Android/Sdk`)
 - `ANDROID_NDK_HOME` (auto-detected under `$(ANDROID_HOME)/ndk/`)
 - `ANDROID_USER_HOME` (default `$(HOME)/.android`)
+
+### Store Manifests & Folder Overrides
+- Metadata templates for third-party app catalogs are included under `packaging/nextui/pak.json` (NextUI Pak Store) and `packaging/portmaster/port.json` (PortMaster).
+- Custom ROM folder names can be set via `platform_overrides` in `config.json` (takes priority over detected CFW aliases such as `PS`, `MD`, `FC`, and `SFC` on Onion OS / Anbernic Stock OS).
+- Check which CFW profile was detected in **Settings → Display & Input → Detected CFW Profile**.
 
 ## License & Privacy
 

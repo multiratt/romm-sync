@@ -10,6 +10,7 @@ import (
 
 	"romm-sync/internal/logging"
 	"romm-sync/internal/version"
+	"romm-sync/internal/platform"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/store"
 	"romm-sync/internal/ui/gfx"
@@ -224,6 +225,7 @@ func (a *App) settingsItems() []settingItem {
 			{id: "menu_btn", label: "In-Game Menu Button", val: menuBtnVal},
 			{id: "show_clock", label: "Show Clock in Header", val: boolTxt(a.cfg.ShowHeaderClock)},
 			{id: "show_battery", label: "Show Battery in Header", val: boolTxt(a.cfg.ShowHeaderBattery)},
+			{id: "platform_info", label: "Detected CFW Profile", val: platform.Detect().DisplayName},
 		}
 	case 3: // Account & Logs
 		return []settingItem{

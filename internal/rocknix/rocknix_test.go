@@ -21,6 +21,17 @@ func TestPlatformAndCoreResolution(t *testing.T) {
 	if got := ResolvePlatformDir("gba", "gba", map[string]string{"gba": "gba-custom"}); got != "gba-custom" {
 		t.Fatalf("override -> %q", got)
 	}
+	t.Setenv("ROMM_PLATFORM", "onion")
+	if got := ResolvePlatformDir("psx", "psx", nil); got != "PS" {
+		t.Fatalf("onion psx -> %q, want PS", got)
+	}
+	if got := ResolvePlatformDir("megadrive", "megadrive", nil); got != "MD" {
+		t.Fatalf("onion megadrive -> %q, want MD", got)
+	}
+	if got := ResolvePlatformDir("psx", "psx", map[string]string{"psx": "custom-ps"}); got != "custom-ps" {
+		t.Fatalf("onion override psx -> %q, want custom-ps", got)
+	}
+	t.Setenv("ROMM_PLATFORM", "")
 	if !KeepArchive("arcade") || !KeepArchive("fbneo") || KeepArchive("gba") {
 		t.Fatal("unexpected KeepArchive behavior")
 	}
