@@ -158,9 +158,13 @@ type Library struct {
 	fnGameControllerMapping    func(gc uintptr) uintptr
 	fnFree                     func(ptr uintptr)
 	fnGameControllerAddMapping func(mapping string) int32
-	fnJoystickOpen             func(index int32) uintptr
-	fnJoystickClose            func(joy uintptr)
-	fnShowCursor               func(toggle int32) int32
+	fnJoystickOpen                func(index int32) uintptr
+	fnJoystickClose               func(joy uintptr)
+	fnJoystickGetDeviceInstanceID func(index int32) int32
+	fnJoystickInstanceID          func(joy uintptr) int32
+	fnGameControllerGetJoystick   func(gc uintptr) uintptr
+	fnJoystickName                func(joy uintptr) uintptr
+	fnShowCursor                  func(toggle int32) int32
 	fnGetTicks                 func() uint32
 }
 
@@ -221,6 +225,18 @@ func Load() (*Library, error) {
 	purego.RegisterLibFunc(&l.fnGameControllerAddMapping, handle, "SDL_GameControllerAddMapping")
 	purego.RegisterLibFunc(&l.fnJoystickOpen, handle, "SDL_JoystickOpen")
 	purego.RegisterLibFunc(&l.fnJoystickClose, handle, "SDL_JoystickClose")
+	if _, err := purego.Dlsym(handle, "SDL_JoystickGetDeviceInstanceID"); err == nil {
+		purego.RegisterLibFunc(&l.fnJoystickGetDeviceInstanceID, handle, "SDL_JoystickGetDeviceInstanceID")
+	}
+	if _, err := purego.Dlsym(handle, "SDL_JoystickInstanceID"); err == nil {
+		purego.RegisterLibFunc(&l.fnJoystickInstanceID, handle, "SDL_JoystickInstanceID")
+	}
+	if _, err := purego.Dlsym(handle, "SDL_GameControllerGetJoystick"); err == nil {
+		purego.RegisterLibFunc(&l.fnGameControllerGetJoystick, handle, "SDL_GameControllerGetJoystick")
+	}
+	if _, err := purego.Dlsym(handle, "SDL_JoystickName"); err == nil {
+		purego.RegisterLibFunc(&l.fnJoystickName, handle, "SDL_JoystickName")
+	}
 	purego.RegisterLibFunc(&l.fnShowCursor, handle, "SDL_ShowCursor")
 	purego.RegisterLibFunc(&l.fnGetTicks, handle, "SDL_GetTicks")
 	return l, nil
@@ -468,6 +484,34 @@ func (l *Library) CloseJoystick(joy uintptr) {
 	}
 }
 
+func (l *Library) JoystickGetDeviceInstanceID(index int32) int32 {
+	if l.fnJoystickGetDeviceInstanceID == nil {
+		return -1
+	}
+	return l.fnJoystickGetDeviceInstanceID(index)
+}
+
+func (l *Library) JoystickInstanceID(joy uintptr) int32 {
+	if joy == 0 || l.fnJoystickInstanceID == nil {
+		return -1
+	}
+	return l.fnJoystickInstanceID(joy)
+}
+
+func (l *Library) GameControllerInstanceID(gc uintptr) int32 {
+	if gc == 0 || l.fnGameControllerGetJoystick == nil || l.fnJoystickInstanceID == nil {
+		return -1
+	}
+	return l.fnJoystickInstanceID(l.fnGameControllerGetJoystick(gc))
+}
+
+func (l *Library) JoystickName(joy uintptr) string {
+	if joy == 0 || l.fnJoystickName == nil {
+		return ""
+	}
+	return cString(l.fnJoystickName(joy))
+}
+
 // Display holds an active SDL2 window, renderer, streaming RGBA texture, and input handles.
 type Display struct {
 	Lib                *Library
@@ -477,9 +521,12 @@ type Display struct {
 	Width              int32
 	Height             int32
 	Controllers        []uintptr
+	ControllerIDs      []int32
 	ControllerNames    []string
 	ControllerMappings []string
 	Joysticks          []uintptr
+	JoystickIDs        []int32
+	JoystickNames      []string
 }
 
 // ComputeLogicalSize picks a crisp responsive logical resolution matching the
@@ -567,28 +614,142 @@ func OpenDisplay(title string, w, h int32, windowed bool) (*Display, error) {
 	return d, nil
 }
 
+func (d *Display) hasControllerID(id int32) bool {
+	if id < 0 {
+		return false
+	}
+	for _, existing := range d.ControllerIDs {
+		if existing == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Display) hasJoystickID(id int32) bool {
+	if id < 0 {
+		return false
+	}
+	for _, existing := range d.JoystickIDs {
+		if existing == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Display) removeJoystickByID(id int32) bool {
+	if id < 0 {
+		return false
+	}
+	for i, existing := range d.JoystickIDs {
+		if existing == id {
+			d.Lib.CloseJoystick(d.Joysticks[i])
+			d.Joysticks = append(d.Joysticks[:i], d.Joysticks[i+1:]...)
+			d.JoystickIDs = append(d.JoystickIDs[:i], d.JoystickIDs[i+1:]...)
+			d.JoystickNames = append(d.JoystickNames[:i], d.JoystickNames[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Display) removeControllerByID(id int32) bool {
+	if id < 0 {
+		return false
+	}
+	for i, existing := range d.ControllerIDs {
+		if existing == id {
+			d.Lib.CloseGameController(d.Controllers[i])
+			d.Controllers = append(d.Controllers[:i], d.Controllers[i+1:]...)
+			d.ControllerIDs = append(d.ControllerIDs[:i], d.ControllerIDs[i+1:]...)
+			d.ControllerNames = append(d.ControllerNames[:i], d.ControllerNames[i+1:]...)
+			d.ControllerMappings = append(d.ControllerMappings[:i], d.ControllerMappings[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Display) openControllerAt(i int32) bool {
+	inst := d.Lib.JoystickGetDeviceInstanceID(i)
+	if d.Lib.IsGameController(i) {
+		if d.hasControllerID(inst) {
+			return false
+		}
+		d.removeJoystickByID(inst)
+		if gc := d.Lib.OpenGameController(i); gc != 0 {
+			if inst < 0 {
+				inst = d.Lib.GameControllerInstanceID(gc)
+			}
+			name := d.Lib.GameControllerName(gc)
+			mapping := d.Lib.GameControllerMapping(gc)
+			d.Controllers = append(d.Controllers, gc)
+			d.ControllerIDs = append(d.ControllerIDs, inst)
+			d.ControllerNames = append(d.ControllerNames, name)
+			d.ControllerMappings = append(d.ControllerMappings, mapping)
+			logMap := mapping
+			if len(logMap) > 140 {
+				logMap = logMap[:140] + "..."
+			}
+			log.Printf("SDL2 controller[%d] id=%d: name=%q mapping=%q", i, inst, name, logMap)
+			return true
+		}
+		return false
+	}
+	if d.hasControllerID(inst) || d.hasJoystickID(inst) {
+		return false
+	}
+	if j := d.Lib.OpenJoystick(i); j != 0 {
+		if inst < 0 {
+			inst = d.Lib.JoystickInstanceID(j)
+		}
+		name := d.Lib.JoystickName(j)
+		d.Joysticks = append(d.Joysticks, j)
+		d.JoystickIDs = append(d.JoystickIDs, inst)
+		d.JoystickNames = append(d.JoystickNames, name)
+		log.Printf("SDL2 joystick[%d] id=%d: name=%q (unmapped raw)", i, inst, name)
+		return true
+	}
+	return false
+}
+
+// HandleDeviceEvent incrementally opens or closes only the affected device without
+// tearing down already-open controllers (avoids SDL2 hotplug storms/state resets).
+func (d *Display) HandleDeviceEvent(ev Event) bool {
+	if d == nil || d.Lib == nil {
+		return false
+	}
+	// If SDL2 instance-ID helpers are unavailable, fall back to full rescan.
+	if d.Lib.fnJoystickGetDeviceInstanceID == nil || d.Lib.fnJoystickInstanceID == nil {
+		d.OpenAllControllers()
+		return true
+	}
+	switch ev.Type {
+	case CONTROLLERDEVICEADDED, JOYDEVICEADDED:
+		return d.openControllerAt(ev.Which)
+	case CONTROLLERDEVICEREMOVED:
+		if d.removeControllerByID(ev.Which) {
+			log.Printf("SDL2 controller removed id=%d", ev.Which)
+			return true
+		}
+		return false
+	case JOYDEVICEREMOVED:
+		changed := d.removeJoystickByID(ev.Which)
+		if d.removeControllerByID(ev.Which) {
+			log.Printf("SDL2 controller removed id=%d (joy event)", ev.Which)
+			changed = true
+		}
+		return changed
+	}
+	return false
+}
+
 func (d *Display) OpenAllControllers() {
 	d.CloseAllControllers()
 	n := d.Lib.NumJoysticks()
 	for i := int32(0); i < n; i++ {
-		if d.Lib.IsGameController(i) {
-			if gc := d.Lib.OpenGameController(i); gc != 0 {
-				name := d.Lib.GameControllerName(gc)
-				mapping := d.Lib.GameControllerMapping(gc)
-				d.Controllers = append(d.Controllers, gc)
-				d.ControllerNames = append(d.ControllerNames, name)
-				d.ControllerMappings = append(d.ControllerMappings, mapping)
-				logMap := mapping
-				if len(logMap) > 140 {
-					logMap = logMap[:140] + "..."
-				}
-				log.Printf("SDL2 controller[%d]: name=%q mapping=%q", i, name, logMap)
-			}
-		} else {
-			if j := d.Lib.OpenJoystick(i); j != 0 {
-				d.Joysticks = append(d.Joysticks, j)
-			}
-		}
+		d.openControllerAt(i)
 	}
 }
 
@@ -597,12 +758,15 @@ func (d *Display) CloseAllControllers() {
 		d.Lib.CloseGameController(gc)
 	}
 	d.Controllers = nil
+	d.ControllerIDs = nil
 	d.ControllerNames = nil
 	d.ControllerMappings = nil
 	for _, j := range d.Joysticks {
 		d.Lib.CloseJoystick(j)
 	}
 	d.Joysticks = nil
+	d.JoystickIDs = nil
+	d.JoystickNames = nil
 }
 
 func (d *Display) Present(img *image.RGBA) error {

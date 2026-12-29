@@ -358,9 +358,10 @@ func (a *App) processSDLEvent(ev sdl2.Event, now uint32) {
 	case sdl2.WINDOWEVENT:
 		a.dirty = true
 	case sdl2.CONTROLLERDEVICEADDED, sdl2.CONTROLLERDEVICEREMOVED, sdl2.JOYDEVICEADDED, sdl2.JOYDEVICEREMOVED:
-		a.display.OpenAllControllers()
-		a.refreshInputLayout()
-		a.dirty = true
+		if a.display != nil && a.display.HandleDeviceEvent(ev) {
+			a.refreshInputLayout()
+			a.dirty = true
+		}
 		return
 	}
 	if a.screen == ScreenInputControls && a.interceptInputControlsSDLEvent(ev) {
@@ -392,10 +393,14 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 		req.ControllerNames = names
 		req.Player1Index = p1Idx
 		req.Player1Name = p1Name
+		p1Names := names
+		p1Maps := mappings
 		if p1Idx >= 0 && p1Idx < len(mappings) {
 			req.Player1SDLMapping = mappings[p1Idx]
+			p1Names = []string{p1Name}
+			p1Maps = []string{mappings[p1Idx]}
 		}
-		req.Player1SwapAB = ResolveSwapAB(a.cfg.EffectiveInputProfile(names).ButtonLayout, a.cfg.DeviceName, names, mappings)
+		req.Player1SwapAB = ResolveSwapAB(a.cfg.EffectiveInputProfile(names).ButtonLayout, a.cfg.DeviceName, p1Names, p1Maps)
 	}
 	req.BeforeLaunch = func() {
 		if a.display != nil {

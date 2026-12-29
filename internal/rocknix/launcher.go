@@ -211,15 +211,17 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 
 		appendPath := "/tmp/.retroarch.cfg"
 		hk := detectHotkeys()
-		autoconfigOK := opts.Player1Name == "" || HasExactJoypadAutoconfig(prof.JoypadDirs, opts.Player1Name)
+		p1VID, p1PID, _ := ParseSDLMappingVIDPID(opts.Player1SDLMapping)
+		udevIndex, udevResolved := ResolveUdevJoypadIndex(p1Index, opts.Player1Name, p1VID, p1PID)
+		autoconfigOK := opts.Player1Name == "" || HasMatchingJoypadAutoconfig(prof.JoypadDirs, opts.Player1Name, p1VID, p1PID)
 		explicitBinds := resolveExplicitPlayer1Binds(opts.Player1SDLMapping, autoconfigOK, opts.Player1OverrideInGame, opts.Player1NavMap, opts.Player1SwapAB)
 		overrides := buildRetroArchAppendOverrides(opts.SaveStatesDir, opts.Platform, slotVal, autoLoadBool, autoSaveBool, hk, opts.OnInGameMenu != nil)
-		overrides = applyPlayer1OverridesWithBinds(overrides, p1Index, explicitBinds)
+		overrides = applyPlayer1OverridesWithBinds(overrides, udevIndex, explicitBinds)
 		biosModeLog := opts.BIOSModeOverride
 		if biosModeLog == "" && opts.DisableBIOS {
 			biosModeLog = "hle"
 		}
-		log.Printf("LaunchGame input: p1Index=%d p1Name=%q autoconfigExact=%v explicitBinds=%v inGameOverride=%v navKeys=%d biosMode=%q", p1Index, opts.Player1Name, autoconfigOK, explicitBinds != "", opts.Player1OverrideInGame, len(opts.Player1NavMap), biosModeLog)
+		log.Printf("LaunchGame input: sdlIndex=%d udevIndex=%d(resolved=%v) vidpid=%04x:%04x p1Name=%q autoconfigMatch=%v explicitBinds=%v inGameOverride=%v navKeys=%d biosMode=%q", p1Index, udevIndex, udevResolved, p1VID, p1PID, opts.Player1Name, autoconfigOK, explicitBinds != "", opts.Player1OverrideInGame, len(opts.Player1NavMap), biosModeLog)
 		if err := mergeRetroArchConfigCleanInput(appendPath, overrides); err != nil {
 			if staged {
 				restoreAutoBackup(autoFile, autoBak, hadAutoFile, autoImg, autoImgBak, hadAutoImg)

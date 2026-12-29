@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -325,7 +326,8 @@ func (a *App) interceptInputControlsSDLEvent(ev sdl2.Event) bool {
 				s.testingInput = false
 				return true
 			}
-			s.lastTestText = fmt.Sprintf("Controller btn=%d (%s)", ev.Button, TokenToLabel(tok))
+			s.lastTestText = fmt.Sprintf("Pad#%d btn=%d (%s)", ev.Which, ev.Button, TokenToLabel(tok))
+			log.Printf("TestInput: CONTROLLERBUTTONDOWN which=%d btn=%d tok=%s", ev.Which, ev.Button, tok)
 			s.lastTestAt = time.Now()
 			return true
 		case sdl2.JOYBUTTONDOWN:
@@ -334,7 +336,8 @@ func (a *App) interceptInputControlsSDLEvent(ev sdl2.Event) bool {
 				s.testingInput = false
 				return true
 			}
-			s.lastTestText = fmt.Sprintf("Joystick btn=%d (%s)", ev.Button, TokenToLabel(tok))
+			s.lastTestText = fmt.Sprintf("Joy#%d btn=%d (%s)", ev.Which, ev.Button, TokenToLabel(tok))
+			log.Printf("TestInput: JOYBUTTONDOWN which=%d btn=%d tok=%s", ev.Which, ev.Button, tok)
 			s.lastTestAt = time.Now()
 			return true
 		case sdl2.CONTROLLERAXISMOTION:

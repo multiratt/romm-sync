@@ -91,6 +91,31 @@ func isNintendoHandheld(deviceModel string) bool {
 
 // ResolveSwapAB returns whether SDL_CONTROLLER_BUTTON_A and _B should be swapped
 // so button confirmation matches the desired face button layout.
+func isExternalPadOnly(controllerNames []string) bool {
+	if len(controllerNames) == 0 {
+		return false
+	}
+	for _, raw := range controllerNames {
+		n := strings.ToLower(strings.TrimSpace(raw))
+		if n == "" {
+			continue
+		}
+		if strings.Contains(n, "inputplumber") ||
+			strings.Contains(n, "h700 gamepad") ||
+			strings.Contains(n, "retrogame_joypad") ||
+			strings.Contains(n, "rg_arc_joypad") ||
+			strings.Contains(n, "rg552_joypad") ||
+			strings.Contains(n, "anbernic") ||
+			strings.Contains(n, "powkiddy") ||
+			strings.Contains(n, "miyoo") ||
+			strings.Contains(n, "trimui") ||
+			strings.Contains(n, "steam deck") {
+			return false
+		}
+	}
+	return true
+}
+
 func ResolveSwapAB(mode, deviceModel string, controllerNames, controllerMappings []string) bool {
 	pos := isPositionalMapping(controllerNames, controllerMappings)
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -99,6 +124,9 @@ func ResolveSwapAB(mode, deviceModel string, controllerNames, controllerMappings
 	case "xbox":
 		return !pos
 	default: // "auto"
+		if isExternalPadOnly(controllerNames) {
+			return false
+		}
 		return isNintendoHandheld(deviceModel) && pos
 	}
 }
