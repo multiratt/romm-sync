@@ -26,28 +26,40 @@ jobs:
           SDL_VIDEODRIVER: dummy
         run: go test -v ./...
 
-      - name: Build ROCKNIX aarch64 package
+      - name: Build handheld CFW packages
         env:
           UPDATE_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.6.0"; fi
-          APP_VERSION="$VER" make package
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.0"; fi
+          APP_VERSION="$VER" make package-handhelds
 
-      - name: Upload artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RomM-Sync-ROCKNIX-aarch64
-          path: dist/RomM-Sync-ROCKNIX-aarch64.zip
+          name: RomM-Sync-handhelds
+          path: |
+            dist/RomM-Sync-ROCKNIX-aarch64.zip
+            dist/RomM-Sync-Knulli-aarch64.zip
+            dist/RomM-Sync-ArkOS-aarch64.zip
+            dist/RomM-Sync-muOS-aarch64.muxapp
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum dist/RomM-Sync-ROCKNIX-aarch64.zip > dist/SHA256SUMS.txt
+          cd dist
+          sha256sum \
+            RomM-Sync-ROCKNIX-aarch64.zip \
+            RomM-Sync-Knulli-aarch64.zip \
+            RomM-Sync-ArkOS-aarch64.zip \
+            RomM-Sync-muOS-aarch64.muxapp > SHA256SUMS.txt
           gh release create "${GITHUB_REF_NAME}" \
-            dist/RomM-Sync-ROCKNIX-aarch64.zip \
-            dist/SHA256SUMS.txt \
+            RomM-Sync-ROCKNIX-aarch64.zip \
+            RomM-Sync-Knulli-aarch64.zip \
+            RomM-Sync-ArkOS-aarch64.zip \
+            RomM-Sync-muOS-aarch64.muxapp \
+            SHA256SUMS.txt \
             --title "RomM-Sync ${GITHUB_REF_NAME}" \
             --generate-notes

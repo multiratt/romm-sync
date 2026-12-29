@@ -17,6 +17,7 @@ import (
 	"romm-sync/internal/config"
 	"romm-sync/internal/downloader"
 	"romm-sync/internal/logging"
+	"romm-sync/internal/platform"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/romm"
 	"romm-sync/internal/store"
@@ -1401,7 +1402,7 @@ func (a *App) checkForAppUpdate(manual bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	info, err := updater.CheckLatest(ctx, repoSlug, version.AppVersion, "rocknix", a.cfg.SkippedUpdateVersion)
+	info, err := updater.CheckLatest(ctx, repoSlug, version.AppVersion, platform.Detect().AssetKey, a.cfg.SkippedUpdateVersion)
 	if err != nil {
 		log.Printf("app update check failed: %v", err)
 		if manual {

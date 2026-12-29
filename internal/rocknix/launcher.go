@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"romm-sync/internal/emu"
+	"romm-sync/internal/platform"
 )
 
 type InGameAction int
@@ -173,17 +174,18 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 		autoSaveFlag = "1"
 	}
 
+	prof := platform.Detect()
 	corePath := ResolveCoreSoPath(opts.Core)
+	raBin := selectRetroArchBinary(opts.Core)
 	useDirectRA := opts.Emulator == "retroarch" &&
-		opts.RunEmuPath == "/usr/bin/runemu.sh" &&
-		fileExists("/usr/bin/retroarch") &&
+		(opts.RunEmuPath == "" || opts.RunEmuPath == "/usr/bin/runemu.sh" || opts.RunEmuPath == prof.LauncherPath) &&
+		fileExists(raBin) &&
 		fileExists(corePath)
 
 	var cmd *exec.Cmd
 	var restoreKill func()
 	if useDirectRA {
-		raBin := selectRetroArchBinary(opts.Core)
-		if fileExists("/usr/bin/setsettings.sh") {
+		if prof.ID == platform.IDROCKNIX && fileExists("/usr/bin/setsettings.sh") {
 			ssCmd := exec.Command("/usr/bin/setsettings.sh",
 				opts.Platform,
 				opts.RomPath,
@@ -204,7 +206,9 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 			return LaunchResult{RawExitCode: -1}, fmt.Errorf("write retroarch overrides: %w", err)
 		}
 
-		restoreKill = swapProcessKillData("retroarch retroarch32\n")
+		if prof.ID == platform.IDROCKNIX {
+			restoreKill = swapProcessKillData("retroarch retroarch32\n")
+		}
 		biosMode := opts.BIOSModeOverride
 		if biosMode == "" && opts.DisableBIOS {
 			biosMode = "hle"
@@ -223,7 +227,7 @@ func LaunchGame(opts LaunchOptions) (LaunchResult, error) {
 		cmd = exec.Command(raBin,
 			"-v",
 			"-L", corePath,
-			"--config", "/storage/.config/retroarch/retroarch.cfg",
+			"--config", prof.RetroArchCfg,
 			"--appendconfig", appendPath,
 			opts.RomPath,
 		)
@@ -823,10 +827,27 @@ func boolTo01(b bool) string {
 }
 
 func selectRetroArchBinary(core string) string {
+	prof := platform.Detect()
 	for _, c32 := range []string{"pcsx_rearmed32", "gpsp", "yabadabadoo", "desmume"} {
-		if strings.Contains(core, c32) && fileExists("/usr/bin/retroarch32") {
-			return "/usr/bin/retroarch32"
+		if strings.Contains(core, c32) {
+			if prof.RetroArch32Bin != "" && fileExists(prof.RetroArch32Bin) {
+				return prof.RetroArch32Bin
+			}
+			if fileExists("/usr/bin/retroarch32") {
+				return "/usr/bin/retroarch32"
+			}
 		}
+	}
+	if prof.RetroArchBin != "" && fileExists(prof.RetroArchBin) {
+		return prof.RetroArchBin
+	}
+	for _, cand := range []string{"/usr/bin/retroarch", "/usr/local/bin/retroarch"} {
+		if fileExists(cand) {
+			return cand
+		}
+	}
+	if p, err := exec.LookPath("retroarch"); err == nil {
+		return p
 	}
 	return "/usr/bin/retroarch"
 }

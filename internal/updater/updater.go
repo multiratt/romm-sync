@@ -18,7 +18,26 @@ import (
 const (
 	AndroidAssetName = "romm-sync-android.apk"
 	ROCKNIXAssetName = "RomM-Sync-ROCKNIX-aarch64.zip"
+	KnulliAssetName  = "RomM-Sync-Knulli-aarch64.zip"
+	ArkOSAssetName   = "RomM-Sync-ArkOS-aarch64.zip"
+	MuOSAssetName    = "RomM-Sync-muOS-aarch64.muxapp"
 )
+
+// AssetNameForTarget returns the expected GitHub Release asset filename for a target platform key.
+func AssetNameForTarget(target string) string {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "android":
+		return AndroidAssetName
+	case "knulli", "batocera":
+		return KnulliAssetName
+	case "arkos", "darkos":
+		return ArkOSAssetName
+	case "muos", "mustardos":
+		return MuOSAssetName
+	default:
+		return ROCKNIXAssetName
+	}
+}
 
 // DefaultRepo is injected at build time via:
 //
@@ -151,10 +170,7 @@ func CheckLatest(ctx context.Context, repo, currentVersion, target, skippedVersi
 	if repo == "" {
 		return nil, fmt.Errorf("update repository is not configured (set Update Repo or build with UPDATE_REPO)")
 	}
-	wantAsset := ROCKNIXAssetName
-	if strings.EqualFold(strings.TrimSpace(target), "android") {
-		wantAsset = AndroidAssetName
-	}
+	wantAsset := AssetNameForTarget(target)
 
 	url := strings.TrimRight(APIBaseURL, "/") + "/repos/" + repo + "/releases/latest"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

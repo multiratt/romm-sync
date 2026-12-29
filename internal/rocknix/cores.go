@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"romm-sync/internal/emu"
+	"romm-sync/internal/platform"
 )
 
 // DefaultH700Cores provides sensible RetroArch libretro defaults for ROCKNIX H700 handhelds.
@@ -83,7 +84,11 @@ func ParseESSystems(path string) (map[string]SystemCoreInfo, error) {
 
 // LoadESSystems loads user override es_systems.cfg or system default.
 func LoadESSystems() map[string]SystemCoreInfo {
-	for _, p := range []string{UserESSystemsPath, DefaultESSystemsPath} {
+	paths := platform.Detect().ESSystemsPaths
+	if len(paths) == 0 {
+		paths = []string{UserESSystemsPath, DefaultESSystemsPath}
+	}
+	for _, p := range paths {
 		if m, err := ParseESSystems(p); err == nil && len(m) > 0 {
 			return m
 		}
@@ -117,6 +122,12 @@ func ParseSystemCfg(path string) map[string]string {
 // ResolveCoreSoPath returns the persistent user-updated core path if present,
 // otherwise falling back to the OS core path under /tmp/cores.
 func ResolveCoreSoPath(core string) string {
+	for _, d := range platform.Detect().CoresDirs {
+		p := filepath.Join(d, core+"_libretro.so")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
 	userPath := filepath.Join(UserCoresDir, core+"_libretro.so")
 	if _, err := os.Stat(userPath); err == nil {
 		return userPath
@@ -124,12 +135,15 @@ func ResolveCoreSoPath(core string) string {
 	return filepath.Join(InstalledCoresDir, core+"_libretro.so")
 }
 
-// ScanInstalledCores lists libretro cores available in dir (default checks both /tmp/cores and UserCoresDir).
+// ScanInstalledCores lists libretro cores available in dir (default checks detected platform core directories).
 func ScanInstalledCores(dir string) map[string]bool {
 	out := map[string]bool{}
 	dirs := []string{dir}
 	if dir == "" {
-		dirs = []string{InstalledCoresDir, UserCoresDir}
+		dirs = append([]string{}, platform.Detect().CoresDirs...)
+		if len(dirs) == 0 {
+			dirs = []string{InstalledCoresDir, UserCoresDir}
+		}
 	}
 	for _, d := range dirs {
 		entries, err := os.ReadDir(d)

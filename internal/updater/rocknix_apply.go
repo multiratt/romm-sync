@@ -19,10 +19,15 @@ func isELF64AArch64(data []byte) bool {
 		data[4] == 2 && data[5] == 1 && data[18] == 0xB7 && data[19] == 0x00
 }
 
-// ApplyROCKNIXZip safely installs the updated romm-rocknix binary (and launcher script if present)
-// from zipPath into appDir without touching config.json, romm-sync.db, ROMs, saves, states, or BIOS.
-// Returns the installed binary path so the caller can relaunch cleanly via syscall.Exec.
+// ApplyROCKNIXZip safely installs the updated handheld binary from a CFW .zip or .muxapp archive.
 func ApplyROCKNIXZip(zipPath, appDir string) (string, error) {
+	return ApplyZipUpdate(zipPath, appDir)
+}
+
+// ApplyZipUpdate safely installs the updated romm-rocknix binary (and launcher script if present)
+// from a .zip or .muxapp archive into appDir without touching config.json, romm-sync.db, ROMs, saves, states, or BIOS.
+// Returns the installed binary path so the caller can relaunch cleanly via syscall.Exec.
+func ApplyZipUpdate(zipPath, appDir string) (string, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return "", fmt.Errorf("open update zip: %w", err)
@@ -32,11 +37,17 @@ func ApplyROCKNIXZip(zipPath, appDir string) (string, error) {
 	var binFile *zip.File
 	var shFile *zip.File
 	for _, zf := range zr.File {
+		if zf.FileInfo().IsDir() {
+			continue
+		}
 		clean := strings.TrimPrefix(path.Clean(strings.ReplaceAll(zf.Name, "\\", "/")), "/")
+		if strings.HasPrefix(clean, "../") || clean == ".." {
+			continue
+		}
 		base := path.Base(clean)
-		if clean == "RomM-Sync/romm-rocknix" || clean == "romm-rocknix" {
+		if base == "romm-rocknix" && (clean == "romm-rocknix" || clean == "RomM-Sync/romm-rocknix" || strings.HasSuffix(clean, "/RomM-Sync/romm-rocknix")) {
 			binFile = zf
-		} else if (clean == "RomM-Sync.sh" || base == "RomM-Sync.sh") && !zf.FileInfo().IsDir() {
+		} else if base == "RomM-Sync.sh" && (clean == "RomM-Sync.sh" || strings.HasSuffix(clean, "/RomM-Sync.sh")) {
 			shFile = zf
 		}
 	}

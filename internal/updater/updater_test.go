@@ -146,3 +146,54 @@ func TestApplyROCKNIXZipPreservesConfigAndValidatesELF(t *testing.T) {
 		t.Fatalf("expected invalid ELF to be rejected")
 	}
 }
+
+func TestAssetNameForTarget(t *testing.T) {
+	cases := map[string]string{
+		"android":  AndroidAssetName,
+		"rocknix":  ROCKNIXAssetName,
+		"knulli":   KnulliAssetName,
+		"batocera": KnulliAssetName,
+		"arkos":    ArkOSAssetName,
+		"muos":     MuOSAssetName,
+		"unknown":  ROCKNIXAssetName,
+	}
+	for k, want := range cases {
+		if got := AssetNameForTarget(k); got != want {
+			t.Errorf("AssetNameForTarget(%q) = %q, want %q", k, got, want)
+		}
+	}
+}
+
+func TestApplyZipUpdateNestedMuxapp(t *testing.T) {
+	tmp := t.TempDir()
+	appDir := filepath.Join(tmp, "RomM-Sync")
+	_ = os.MkdirAll(appDir, 0o755)
+	_ = os.WriteFile(filepath.Join(appDir, "config.json"), []byte(`{"keep":true}`), 0o644)
+
+	validELF := make([]byte, 64)
+	copy(validELF[:4], []byte{0x7f, 'E', 'L', 'F'})
+	validELF[4] = 2
+	validELF[5] = 1
+	validELF[18] = 0xB7
+	validELF[19] = 0x00
+
+	muxPath := filepath.Join(tmp, "RomM-Sync-muOS-aarch64.muxapp")
+	f, _ := os.Create(muxPath)
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("mnt/mmc/MUOS/application/RomM-Sync/romm-rocknix")
+	_, _ = w.Write(validELF)
+	_ = zw.Close()
+	_ = f.Close()
+
+	binPath, err := ApplyZipUpdate(muxPath, appDir)
+	if err != nil {
+		t.Fatalf("ApplyZipUpdate(.muxapp): %v", err)
+	}
+	if _, err := os.Stat(binPath); err != nil {
+		t.Fatalf("expected installed binary: %v", err)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(appDir, "config.json"))
+	if string(cfg) != `{"keep":true}` {
+		t.Fatalf("config.json modified: %s", string(cfg))
+	}
+}

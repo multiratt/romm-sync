@@ -1,10 +1,15 @@
-.PHONY: test build-amd64 build-arm64 package build-android-core build-android-apk build-all clean
+.PHONY: test build-amd64 build-arm64 package package-rocknix package-knulli package-arkos package-muos package-handhelds build-android-core build-android-apk build-all clean
 
 BINARY_NAME := romm-rocknix
 DIST_DIR := dist
 PKG_STAGE := $(DIST_DIR)/RomM-Sync
-ZIP_OUT := $(DIST_DIR)/RomM-Sync-ROCKNIX-aarch64.zip
-APP_VERSION ?= 0.6.4
+ZIP_ROCKNIX := $(DIST_DIR)/RomM-Sync-ROCKNIX-aarch64.zip
+ZIP_KNULLI := $(DIST_DIR)/RomM-Sync-Knulli-aarch64.zip
+ZIP_ARKOS := $(DIST_DIR)/RomM-Sync-ArkOS-aarch64.zip
+MUXAPP_MUOS := $(DIST_DIR)/RomM-Sync-muOS-aarch64.muxapp
+MUOS_STAGE := $(DIST_DIR)/muos-stage
+MUOS_APP_DIR := $(MUOS_STAGE)/mnt/mmc/MUOS/application/RomM-Sync
+APP_VERSION ?= 0.7.0
 UPDATE_REPO ?=
 ANDROID_HOME ?= $(HOME)/Android/Sdk
 ANDROID_NDK_HOME ?= $(shell ls -d $(ANDROID_HOME)/ndk/* 2>/dev/null | sort -V | tail -n 1)
@@ -32,14 +37,42 @@ build-amd64:
 build-arm64:
 	mkdir -p $(PKG_STAGE)
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(LDFLAGS)" -o $(PKG_STAGE)/$(BINARY_NAME) ./cmd/romm-rocknix
-
-package: build-arm64
-	cp packaging/rocknix/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
-	chmod +x $(DIST_DIR)/RomM-Sync.sh $(PKG_STAGE)/$(BINARY_NAME)
+	chmod +x $(PKG_STAGE)/$(BINARY_NAME)
 	cp packaging/rocknix/config.example.json $(PKG_STAGE)/config.example.json
 	cp README.md $(PKG_STAGE)/README.md
-	rm -f $(ZIP_OUT)
+
+package-rocknix: build-arm64
+	cp packaging/rocknix/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
+	chmod +x $(DIST_DIR)/RomM-Sync.sh
+	rm -f $(ZIP_ROCKNIX)
 	cd $(DIST_DIR) && zip -r RomM-Sync-ROCKNIX-aarch64.zip RomM-Sync.sh RomM-Sync
+
+package-knulli: build-arm64
+	cp packaging/knulli/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
+	chmod +x $(DIST_DIR)/RomM-Sync.sh
+	rm -f $(ZIP_KNULLI)
+	cd $(DIST_DIR) && zip -r RomM-Sync-Knulli-aarch64.zip RomM-Sync.sh RomM-Sync
+
+package-arkos: build-arm64
+	cp packaging/arkos/RomM-Sync.sh $(DIST_DIR)/RomM-Sync.sh
+	chmod +x $(DIST_DIR)/RomM-Sync.sh
+	rm -f $(ZIP_ARKOS)
+	cd $(DIST_DIR) && zip -r RomM-Sync-ArkOS-aarch64.zip RomM-Sync.sh RomM-Sync
+
+package-muos: build-arm64
+	rm -rf $(MUOS_STAGE) $(MUXAPP_MUOS)
+	mkdir -p $(MUOS_APP_DIR)
+	cp $(PKG_STAGE)/$(BINARY_NAME) $(MUOS_APP_DIR)/$(BINARY_NAME)
+	cp packaging/muos/mux_launch.sh $(MUOS_APP_DIR)/mux_launch.sh
+	cp packaging/muos/mux_launch.ini $(MUOS_APP_DIR)/mux_launch.ini
+	cp packaging/rocknix/config.example.json $(MUOS_APP_DIR)/config.example.json
+	cp README.md $(MUOS_APP_DIR)/README.md
+	chmod +x $(MUOS_APP_DIR)/$(BINARY_NAME) $(MUOS_APP_DIR)/mux_launch.sh
+	cd $(MUOS_STAGE) && zip -r ../RomM-Sync-muOS-aarch64.muxapp mnt
+
+package: package-rocknix
+
+package-handhelds: package-rocknix package-knulli package-arkos package-muos
 
 build-android-core:
 	mkdir -p android/app/libs
@@ -51,7 +84,7 @@ build-android-apk:
 	cd android && ANDROID_HOME=$(ANDROID_HOME) ANDROID_USER_HOME=$(ANDROID_USER_HOME) ./gradlew testDebugUnitTest assembleDebug
 	cp android/app/build/outputs/apk/debug/app-debug.apk $(ANDROID_APK_OUT)
 
-build-all: package build-android-core build-android-apk
+build-all: package-handhelds build-android-core build-android-apk
 
 clean:
 	rm -rf $(DIST_DIR)

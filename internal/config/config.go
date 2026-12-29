@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"romm-sync/internal/platform"
 )
 
 const (
@@ -104,14 +106,15 @@ func Default(appDir string) *Config {
 	if appDir == "" {
 		appDir = DefaultAppDir()
 	}
+	prof := platform.DetectForApp(appDir)
 	cfg := &Config{
 		AuthType:            "bearer",
 		DeviceName:          DetectDeviceName(),
 		ClientDeviceID:      newUUID(),
-		RomsDir:             DefaultRomsDir,
-		SaveStatesDir:       DefaultSaveStatesDir,
-		BIOSDir:             DefaultBIOSDir,
-		RunEmuPath:          DefaultRunEmuPath,
+		RomsDir:             prof.RomsDir,
+		SaveStatesDir:       prof.SaveStatesDir,
+		BIOSDir:             prof.BIOSDir,
+		RunEmuPath:          prof.LauncherPath,
 		AutoSyncOnStartup:     true,
 		AutoSyncBIOSOnStartup: true,
 		AutoSyncOnReconnect:   true,
@@ -175,17 +178,18 @@ func (c *Config) normalize() {
 	if c.ClientDeviceID == "" {
 		c.ClientDeviceID = newUUID()
 	}
+	prof := platform.DetectForApp(c.AppDir())
 	if c.RomsDir == "" {
-		c.RomsDir = DefaultRomsDir
+		c.RomsDir = prof.RomsDir
 	}
 	if c.SaveStatesDir == "" {
-		c.SaveStatesDir = DefaultSaveStatesDir
+		c.SaveStatesDir = prof.SaveStatesDir
 	}
 	if c.BIOSDir == "" {
-		c.BIOSDir = DefaultBIOSDir
+		c.BIOSDir = prof.BIOSDir
 	}
-	if c.RunEmuPath == "" {
-		c.RunEmuPath = DefaultRunEmuPath
+	if c.RunEmuPath == "" && prof.LauncherPath != "" {
+		c.RunEmuPath = prof.LauncherPath
 	}
 	if c.DefaultSaveSlot == "" {
 		c.DefaultSaveSlot = DefaultSaveSlot
