@@ -1,0 +1,183 @@
+package com.rommsync.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rommsync.app.data.PlatformDTO
+import com.rommsync.app.ui.components.platformVisual
+import com.rommsync.app.ui.theme.RommColors
+
+private data class HomeTile(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector? = null,
+    val monogram: String? = null,
+    val tint: Color,
+    val onClick: () -> Unit,
+)
+
+private fun platformVisual(p: PlatformDTO): Pair<String, Color> =
+    platformVisual(platformDir = p.platformDir, platformSlug = p.slug, platformName = p.name)
+
+@Composable
+fun HomeScreen(
+    platforms: List<PlatformDTO>,
+    recentCount: Int,
+    downloadedCount: Int,
+    homeLayout: String,
+    isLandscape: Boolean,
+    onOpenRecent: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlatform: (PlatformDTO) -> Unit,
+) {
+    val tiles = buildList {
+        add(HomeTile("Recent Play", "$recentCount game(s)", icon = Icons.Default.History, tint = RommColors.BadgeOther, onClick = onOpenRecent))
+        add(HomeTile("Search ROMs", "All platforms", icon = Icons.Default.Search, tint = RommColors.Primary, onClick = onOpenSearch))
+        platforms.forEach { p ->
+            val sub = if (p.downloadedCount > 0) "${p.romCount} ROMs · ${p.downloadedCount} local" else "${p.romCount} ROMs"
+            val (abbr, color) = platformVisual(p)
+            add(HomeTile(p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
+        }
+        add(HomeTile("Downloads", "$downloadedCount local", icon = Icons.Default.DownloadDone, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
+        add(HomeTile("Settings", "Sync, BIOS & App", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
+    }
+
+    if (homeLayout == "list") {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(tiles) { tile ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = tile.onClick),
+                    colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                    border = BorderStroke(1.dp, RommColors.Border),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TileBadgeIcon(tile)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tile.title, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tile.subtitle, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        val cols = if (isLandscape) 4 else 2
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(tiles) { tile ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (isLandscape) 104.dp else 112.dp)
+                        .clickable(onClick = tile.onClick),
+                    colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                    border = BorderStroke(1.dp, RommColors.Border),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TileBadgeIcon(tile)
+                        Column {
+                            Text(
+                                tile.title,
+                                color = RommColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                tile.subtitle,
+                                color = RommColors.TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TileBadgeIcon(tile: HomeTile) {
+    if (tile.monogram != null) {
+        Box(
+            modifier = Modifier
+                .size(width = 48.dp, height = 32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tile.tint.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = tile.monogram,
+                color = tile.tint,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    } else if (tile.icon != null) {
+        Icon(tile.icon, contentDescription = tile.title, tint = tile.tint, modifier = Modifier.size(28.dp))
+    }
+}

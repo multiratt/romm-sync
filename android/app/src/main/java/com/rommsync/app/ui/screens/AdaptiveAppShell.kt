@@ -1,0 +1,474 @@
+package com.rommsync.app.ui.screens
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.rommsync.app.platform.RetroArchLauncher
+import com.rommsync.app.ui.components.ConfirmDialog
+import com.rommsync.app.ui.components.HeaderStatusBar
+import com.rommsync.app.ui.theme.RommColors
+import com.rommsync.app.viewmodel.AppUiState
+import com.rommsync.app.viewmodel.MainViewModel
+import com.rommsync.app.viewmodel.RootTab
+import com.rommsync.app.viewmodel.SubRoute
+
+private fun RootTab.icon(): ImageVector = when (this) {
+    RootTab.HOME -> Icons.Default.Home
+    RootTab.RECENT -> Icons.Default.History
+    RootTab.SEARCH -> Icons.Default.Search
+    RootTab.DOWNLOADS -> Icons.Default.DownloadDone
+    RootTab.SETTINGS -> Icons.Default.Settings
+}
+
+@Composable
+fun AdaptiveAppShell(
+    ui: AppUiState,
+    vm: MainViewModel,
+    isWideWidth: Boolean,
+    onExitApp: () -> Unit,
+) {
+    val configuration = LocalConfiguration.current
+    val context = LocalContext.current
+    val isLandscape = isWideWidth || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showExitConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ui.snackbarMessage) {
+        val msg = ui.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        vm.clearSnackbar()
+    }
+
+    BackHandler {
+        if (!vm.popBack()) {
+            if (ui.activeTab != RootTab.HOME) {
+                vm.selectTab(RootTab.HOME)
+            } else {
+                showExitConfirm = true
+            }
+        }
+    }
+
+    if (showExitConfirm) {
+        ConfirmDialog(
+            title = "Exit RomM-Sync?",
+            message = "Are you sure you want to close RomM-Sync?",
+            confirmText = "Exit",
+            onConfirm = {
+                showExitConfirm = false
+                onExitApp()
+            },
+            onDismiss = { showExitConfirm = false },
+        )
+    }
+
+    val updatePopupInfo = ui.latestRelease
+    if (ui.showUpdatePopup && updatePopupInfo != null && updatePopupInfo.hasUpdate) {
+        Dialog(
+            onDismissRequest = { vm.dismissUpdatePopup() },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                color = RommColors.Surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 520.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "Update Available",
+                        color = RommColors.Primary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "v${updatePopupInfo.currentVersion} → v${updatePopupInfo.latestVersion}",
+                        color = RommColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (updatePopupInfo.notes.isNotBlank()) {
+                        Text(
+                            updatePopupInfo.notes.take(800),
+                            color = RommColors.TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ui.updateDownloadFraction?.let { frac ->
+                        if (frac >= 0f) {
+                            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(ui.updateDownloadDetail, color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Button(
+                        onClick = { vm.downloadAndInstallUpdate(updatePopupInfo) },
+                        enabled = ui.updateDownloadFraction == null,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    ) {
+                        Text("Download & Install")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { vm.skipUpdateVersion(updatePopupInfo.latestVersion) },
+                            enabled = ui.updateDownloadFraction == null,
+                            modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                        ) { Text("Skip v${updatePopupInfo.latestVersion}", maxLines = 1) }
+                        TextButton(
+                            onClick = { vm.dismissUpdatePopup() },
+                            modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                        ) { Text("Later", color = RommColors.TextMuted) }
+                    }
+                }
+            }
+        }
+    }
+
+    ui.sessionDiagAlert?.let { alert ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissSessionDiag() },
+            containerColor = RommColors.Surface,
+            title = {
+                Text(
+                    if (alert.coreMissing) "RetroArch Core Missing" else "Save State Could Not Load",
+                    color = RommColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(alert.message, color = RommColors.TextMuted)
+                    alert.suggestedCores.forEach { core ->
+                        Button(
+                            onClick = {
+                                vm.dismissSessionDiag()
+                                vm.launchGame(alert.romId, stateSlotKey = alert.stateSlotKey, coreOverride = core)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Try with $core")
+                        }
+                    }
+                    if (alert.stateLoadFailed) {
+                        OutlinedButton(
+                            onClick = {
+                                vm.dismissSessionDiag()
+                                vm.launchGame(alert.romId, stateSlotKey = "__SAVE_ONLY__")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Continue from Battery Save (.srm)")
+                        }
+                    }
+                    if (alert.coreMissing && ui.selectedRetroArchPkg.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                vm.dismissSessionDiag()
+                                RetroArchLauncher.buildOpenAppIntent(context, ui.selectedRetroArchPkg)?.let {
+                                    context.startActivity(it)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open RetroArch")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { vm.dismissSessionDiag() }) {
+                    Text("Close", color = RommColors.TextMuted)
+                }
+            },
+        )
+    }
+
+    val currentHeaderTitle = when (val top = ui.backStack.lastOrNull()) {
+        is SubRoute.PlatformGames -> top.platform.name
+        is SubRoute.GameDetail -> "Game Details"
+        is SubRoute.ManageSavesStates -> "Saves & States"
+        is SubRoute.Conflicts -> "Conflicts"
+        null -> "RomM-Sync · ${ui.activeTab.label}"
+    }
+
+    val contentBody: @Composable () -> Unit = {
+        Box(modifier = Modifier.fillMaxSize().background(RommColors.Background)) {
+            when (val top = ui.backStack.lastOrNull()) {
+                is SubRoute.PlatformGames -> PlatformGamesScreen(
+                    platform = top.platform,
+                    roms = ui.platformRoms,
+                    isLandscape = isLandscape,
+                    onBack = { vm.popBack() },
+                    onOpenGame = { vm.openGameDetail(it) },
+                )
+                is SubRoute.GameDetail -> GameDetailScreen(
+                    detail = ui.activeDetail,
+                    availableCores = ui.availableCores,
+                    downloadProgress = ui.downloadProgress,
+                    missingStateError = ui.missingStateError,
+                    playButtonMode = ui.config.playButtonMode,
+                    isLandscape = isLandscape,
+                    onBack = { vm.popBack() },
+                    onPlay = { vm.launchGame(it) },
+                    onPlaySaveOnly = { vm.launchGame(it, stateSlotKey = "__SAVE_ONLY__") },
+                    onDownload = { id, name -> vm.downloadAndOptionallyLaunch(id, name, launchAfter = false) },
+                    onCancelDownload = { vm.cancelDownload() },
+                    onSync = { vm.syncSingleRom(it) },
+                    onManageSaves = { id, name -> vm.openManageSavesStates(id, name) },
+                    onSelectCore = { id, core -> vm.setCoreOverride(id, core) },
+                    onDeleteLocal = { id, delSaves -> vm.deleteLocalRom(id, delSaves) },
+                    onDismissMissingState = { vm.dismissMissingStateError() },
+                )
+                is SubRoute.ManageSavesStates -> ManageSavesStatesScreen(
+                    romId = top.romId,
+                    romName = top.romName,
+                    initialTab = top.initialTab,
+                    saves = ui.saveCatalog,
+                    states = ui.stateCatalog,
+                    isLandscape = isLandscape,
+                    selectedRetroArchPkg = ui.selectedRetroArchPkg,
+                    onBack = { vm.popBack() },
+                    onRefresh = { vm.refreshSaveStateCatalogs(top.romId) },
+                    onLoadPlaySave = { vm.switchAndPlaySave(top.romId, it) },
+                    onUploadSave = { vm.uploadSave(top.romId, it) },
+                    onDuplicateSave = { sv, name -> vm.duplicateSave(top.romId, sv, name, switchToNew = false) },
+                    onDeleteSave = { sv, isServer -> vm.deleteSave(top.romId, sv, isServer) },
+                    onLoadPlayState = { vm.launchGame(top.romId, stateSlotKey = it.rawJson.ifBlank { it.slotKey }) },
+                    onLoadPlayStateWithBios = { st, mode ->
+                        vm.launchGame(
+                            top.romId,
+                            stateSlotKey = st.rawJson.ifBlank { st.slotKey },
+                            biosModeOverride = mode,
+                        )
+                    },
+                    onUploadState = { vm.uploadState(top.romId, it) },
+                    onDownloadState = { vm.downloadState(top.romId, it) },
+                    onDeleteState = { st, isServer -> vm.deleteState(top.romId, st, isServer) },
+                )
+                is SubRoute.Conflicts -> ConflictResolverScreen(
+                    conflicts = ui.conflicts,
+                    onBack = { vm.popBack() },
+                    onResolve = { c, choice -> vm.resolveConflict(c, choice) },
+                )
+                null -> when (ui.activeTab) {
+                    RootTab.HOME -> HomeScreen(
+                        platforms = ui.platforms,
+                        recentCount = ui.recentGames.size,
+                        downloadedCount = ui.dashboard.downloadedCount,
+                        homeLayout = ui.config.homeLayout,
+                        isLandscape = isLandscape,
+                        onOpenRecent = { vm.selectTab(RootTab.RECENT) },
+                        onOpenSearch = { vm.selectTab(RootTab.SEARCH) },
+                        onOpenDownloads = { vm.selectTab(RootTab.DOWNLOADS) },
+                        onOpenSettings = { vm.selectTab(RootTab.SETTINGS) },
+                        onOpenPlatform = { vm.openPlatform(it) },
+                    )
+                    RootTab.RECENT -> RecentScreen(
+                        entries = ui.recentGames,
+                        playButtonMode = ui.config.playButtonMode,
+                        isLandscape = isLandscape,
+                        onOpenGame = { vm.openGameDetail(it) },
+                        onContinuePlay = { item ->
+                            if (item.downloaded) vm.launchGame(item.romId)
+                            else vm.downloadAndOptionallyLaunch(item.romId, item.romName, launchAfter = true)
+                        },
+                    )
+                    RootTab.SEARCH -> SearchScreen(
+                        query = ui.searchQuery,
+                        results = ui.searchResults,
+                        onQueryChange = { vm.updateSearchQuery(it) },
+                        onOpenGame = { vm.openGameDetail(it) },
+                    )
+                    RootTab.DOWNLOADS -> DownloadsScreen(
+                        downloadedRoms = ui.downloadedRoms,
+                        downloadProgress = ui.downloadProgress,
+                        isLandscape = isLandscape,
+                        onCancelDownload = { vm.cancelDownload() },
+                        onOpenGame = { vm.openGameDetail(it) },
+                        onDeleteLocal = { id, delSaves -> vm.deleteLocalRom(id, delSaves) },
+                    )
+                    RootTab.SETTINGS -> SettingsScreen(
+                        config = ui.config,
+                        installedRetroArch = ui.installedRetroArch,
+                        selectedRetroArchPkg = ui.selectedRetroArchPkg,
+                        manageRetroArchConfig = ui.manageRetroArchConfig,
+                        forceCleanRetroArchExit = ui.forceCleanRetroArchExit,
+                        raMenuScale = ui.raMenuScale,
+                        biosEntries = ui.biosEntries,
+                        requiredCores = ui.requiredCores,
+                        logsText = ui.logsText,
+                        raConfigFiles = ui.raConfigFiles,
+                        selectedRaConfigPath = ui.selectedRaConfigPath,
+                        raConfigLoadedText = ui.raConfigLoadedText,
+                        raConfigEditorText = ui.raConfigEditorText,
+                        pendingZipImportName = ui.pendingZipImportName,
+                        zipImportPreview = ui.zipImportPreview,
+                        onUpdateConfig = { vm.updateConfig(it) },
+                        onSelectRetroArchPkg = { vm.selectRetroArchPackage(it) },
+                        onSetManageRetroArchConfig = { vm.setManageRetroArchConfig(it) },
+                        onSetForceCleanRetroArchExit = { vm.setForceCleanRetroArchExit(it) },
+                        onSetRaMenuScale = { vm.setRaMenuScale(it) },
+                        onSyncRequiredCores = { vm.syncRequiredCores() },
+                        onOpenRetroArch = { vm.openRetroArchApp() },
+                        onDownloadAndroidCore = { vm.downloadAndroidCore(it) },
+                        onDownloadAllAndroidCores = { vm.downloadAllAndroidCores() },
+                        onSmartSyncAllBios = { vm.smartSyncAllBios() },
+                        onSyncSingleBios = { vm.syncSingleBios(it) },
+                        onUploadSingleBios = { vm.uploadSingleBios(it) },
+                        onDeleteLocalBios = { vm.deleteLocalBios(it) },
+                        onRefreshRaConfigs = { vm.refreshRetroArchConfigFiles() },
+                        onSelectRaConfigFile = { vm.loadRetroArchConfigFile(it) },
+                        onEditRaConfigText = { vm.updateRaConfigEditorText(it) },
+                        onSaveRaConfig = { vm.saveCurrentRetroArchConfig() },
+                        onRestoreRaConfigBackup = { vm.restoreCurrentRetroArchConfigBackup() },
+                        onDeleteRaConfig = { vm.deleteCurrentRetroArchConfig() },
+                        onResetRaSessionConfig = { vm.resetCurrentRetroArchSessionConfig() },
+                        onExportRaZip = { mode -> vm.exportRetroArchConfigZip(mode) },
+                        onCreateRaConfigFile = { core, kind -> vm.createRetroArchConfigFile(core, kind) },
+                        onPickZipUri = { vm.startZipImportFromUri(it) },
+                        onChangeZipImportMode = { vm.changeZipImportMode(it) },
+                        onConfirmZipImport = { vm.confirmZipImport() },
+                        onDismissZipImport = { vm.dismissZipImport() },
+                        onRefreshLogs = { vm.refreshLogs() },
+                        onCopyLogs = { vm.copyLogsToClipboard() },
+                        latestRelease = ui.latestRelease,
+                        updateCheckBusy = ui.updateCheckBusy,
+                        updateStatusText = ui.updateStatusText,
+                        updateDownloadFraction = ui.updateDownloadFraction,
+                        updateDownloadDetail = ui.updateDownloadDetail,
+                        downloadedApkPath = ui.downloadedApkPath,
+                        needsInstallPermission = ui.needsInstallPermission,
+                        onCheckUpdates = { vm.checkForUpdates(manual = true) },
+                        onDownloadInstallUpdate = { info -> vm.downloadAndInstallUpdate(info) },
+                        onInstallDownloadedApk = { vm.installDownloadedApk() },
+                        onClearSkippedUpdate = { vm.clearSkippedUpdate() },
+                        onExportLogs = { mode -> vm.exportLogsToTxt(mode) },
+                        onClearLogs = { vm.clearLogs() },
+                        onLogout = { vm.logout() },
+                    )
+                }
+            }
+
+            if (ui.busyMessage != null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(RommColors.Background.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = RommColors.Primary)
+                        Text(ui.busyMessage, color = RommColors.TextPrimary, modifier = Modifier.padding(top = 12.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = RommColors.Background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (!isLandscape) {
+                NavigationBar(containerColor = RommColors.Surface) {
+                    RootTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = ui.activeTab == tab && ui.backStack.isEmpty(),
+                            onClick = { vm.selectTab(tab) },
+                            icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                            label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (isLandscape) {
+                NavigationRail(
+                    containerColor = RommColors.Surface,
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    RootTab.entries.forEach { tab ->
+                        NavigationRailItem(
+                            selected = ui.activeTab == tab && ui.backStack.isEmpty(),
+                            onClick = { vm.selectTab(tab) },
+                            icon = { Icon(tab.icon(), contentDescription = tab.label) },
+                            label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false) },
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                HeaderStatusBar(
+                    title = currentHeaderTitle,
+                    online = ui.dashboard.online,
+                    conflictCount = ui.dashboard.conflictCount,
+                    pendingCount = ui.dashboard.pendingCount,
+                    showClock = ui.config.showHeaderClock,
+                    showBattery = ui.config.showHeaderBattery,
+                    onSyncClick = { vm.syncNow() },
+                    onConflictsClick = { vm.openConflicts() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                contentBody()
+            }
+        }
+    }
+}

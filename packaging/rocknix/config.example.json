@@ -1,0 +1,21 @@
+{
+  "server_url": "http://192.168.1.50:8080",
+  "auth_type": "bearer",
+  "token": "",
+  "device_id": "",
+  "device_name": "ROCKNIX Handheld",
+  "insecure_skip_verify": false,
+  "roms_dir": "/storage/roms",
+  "savestates_dir": "/storage/roms/savestates",
+  "bios_dir": "/storage/roms/bios",
+  "runemu_path": "/usr/bin/runemu.sh",
+  "auto_sync_on_startup": true,
+  "auto_sync_on_reconnect": true,
+  "auto_sync_on_play": true,
+  "sync_states": true,
+  "extract_archives": true,
+  "backup_keep_count": 10,
+  "default_save_slot": "autosave",
+  "platform_overrides": {},
+  "core_overrides": {}
+}

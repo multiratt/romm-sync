@@ -1,0 +1,2 @@
+-keep class rommcore.** { *; }
+-keep class go.** { *; }

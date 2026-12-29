@@ -1,0 +1,53 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install SDL2 runtime for headless tests
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-2.0-0 zip
+
+      - name: Run tests
+        env:
+          CGO_ENABLED: "0"
+          SDL_VIDEODRIVER: dummy
+        run: go test -v ./...
+
+      - name: Build ROCKNIX aarch64 package
+        env:
+          UPDATE_REPO: ${{ github.repository }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.6.0"; fi
+          APP_VERSION="$VER" make package
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RomM-Sync-ROCKNIX-aarch64
+          path: dist/RomM-Sync-ROCKNIX-aarch64.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum dist/RomM-Sync-ROCKNIX-aarch64.zip > dist/SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/RomM-Sync-ROCKNIX-aarch64.zip \
+            dist/SHA256SUMS.txt \
+            --title "RomM-Sync ${GITHUB_REF_NAME}" \
+            --generate-notes
