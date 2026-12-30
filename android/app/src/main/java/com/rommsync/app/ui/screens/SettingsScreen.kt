@@ -130,7 +130,7 @@ fun SettingsScreen(
     onSyncSingleBios: (String) -> Unit,
     onUploadSingleBios: (String) -> Unit,
     onDeleteLocalBios: (String) -> Unit,
-    onImportBiosUri: (Uri, Int, Boolean, Boolean) -> Unit,
+    onImportBiosUri: (Uri, Int, String, Boolean, Boolean, Boolean) -> Unit,
     onRefreshRaConfigs: () -> Unit,
     onSelectRaConfigFile: (String) -> Unit,
     onEditRaConfigText: (String) -> Unit,
@@ -201,11 +201,13 @@ fun SettingsScreen(
     var showBiosUploadOptions by remember { mutableStateOf(false) }
     var biosUploadToServer by remember { mutableStateOf(true) }
     var biosAllowOverwrite by remember { mutableStateOf(false) }
+    var biosAllowCustom by remember { mutableStateOf(false) }
+    var biosSubDir by remember { mutableStateOf("") }
     var showCoresBiosHelp by remember { mutableStateOf(false) }
     var expandedEmulatorCore by remember { mutableStateOf<String?>(null) }
     val biosPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            onImportBiosUri(uri, pendingBiosUploadPlatformId, biosUploadToServer, biosAllowOverwrite)
+            onImportBiosUri(uri, pendingBiosUploadPlatformId, biosSubDir, biosUploadToServer, biosAllowOverwrite, biosAllowCustom)
             pendingBiosUploadPlatformId = 0
         }
     }
@@ -367,7 +369,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Choose your own BIOS file (max 64 MB). Supported: .bin, .rom, .bios, .img, .pce, .sms, .gg, or neogeo.zip.",
+                        "Choose your own BIOS file (max 64 MB). Executables and game images (.iso, .chd, .apk, .exe) are always blocked.",
                         color = RommColors.TextMuted,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -378,6 +380,24 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { biosAllowOverwrite = !biosAllowOverwrite }) {
                         Checkbox(checked = biosAllowOverwrite, onCheckedChange = { biosAllowOverwrite = it })
                         Text("Allow overwriting verified BIOS if checksum differs", color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { biosAllowCustom = !biosAllowCustom }) {
+                        Checkbox(checked = biosAllowCustom, onCheckedChange = { biosAllowCustom = it })
+                        Text("Allow custom / unknown BIOS file", color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Subfolder", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("" to "Root", "dc" to "dc/", "fbneo" to "fbneo/", "neocd" to "neocd/", "pcsx2" to "pcsx2/", "PPSSPP" to "PPSSPP/").forEach { (dirVal, lbl) ->
+                            if (biosSubDir == dirVal) {
+                                Button(onClick = { biosSubDir = dirVal }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(28.dp)) {
+                                    Text(lbl, fontSize = 11.sp)
+                                }
+                            } else {
+                                OutlinedButton(onClick = { biosSubDir = dirVal }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(28.dp)) {
+                                    Text(lbl, fontSize = 11.sp)
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -758,43 +778,34 @@ fun SettingsScreen(
                             val isExpanded = expandedEmulatorCore == emu.coreName
                             val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
                             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    // Header: Emulator name + version + overall readiness pill
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    // Row 1: Compact name + platform pills + overall readiness badge
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        val verTag = if (emu.localVersion.isNotBlank()) {
-                                            val v = if (emu.localVersion.startsWith("v", ignoreCase = true)) emu.localVersion else "v${emu.localVersion}"
-                                            " · $v"
-                                        } else ""
+                                        val shortName = shortEmuTitle(emu.displayName.ifBlank { emu.coreName })
                                         Text(
-                                            "${emu.displayName.ifBlank { emu.coreName }}$verTag",
+                                            shortName,
                                             color = RommColors.TextPrimary,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
+                                        emu.platforms.take(3).forEach { pName ->
+                                            PlatformBadgePill(pName.uppercase(), platformName = pName)
+                                        }
+                                        Spacer(Modifier.weight(1f))
                                         SyncBadgePill(emu.overallStatus.ifBlank { "PARTIAL" })
                                     }
-                                    if (emu.platforms.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            emu.platforms.forEach { pName ->
-                                                PlatformBadgePill(pName.uppercase(), platformName = pName)
-                                            }
-                                        }
-                                    }
-                                    HorizontalDivider(color = RommColors.Border.copy(alpha = 0.5f))
-                                    // Compact CORE row (filename moved inside Details)
+                                    // Row 2: Slim CORE row
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                                     ) {
                                         Text("CORE", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         SyncBadgePill(
@@ -806,35 +817,36 @@ fun SettingsScreen(
                                         )
                                         OutlinedButton(
                                             onClick = { onDownloadAndroidCore(emu.coreName) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.heightIn(min = 28.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(26.dp),
                                         ) {
                                             Text(
                                                 if (emu.downloaded) "Re-download" else "Download",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 11.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
                                             )
                                         }
                                     }
-                                    // Compact BIOS row (status summary moved inside Details)
+                                    // Row 3: Slim BIOS row (Upload always shown when platform has games on RomM)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                                     ) {
                                         Text("BIOS", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         SyncBadgePill(emu.biosStatus.ifBlank { "MISSING" })
-                                        if (emu.biosRequired) {
+                                        if (emu.biosRequired || emu.allowBiosUpload) {
                                             OutlinedButton(
                                                 onClick = {
                                                     pendingBiosUploadPlatformId = emu.primaryPlatformId
+                                                    biosAllowCustom = !emu.biosRequired
                                                     showBiosUploadOptions = true
                                                 },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(26.dp),
                                             ) {
-                                                Text("Upload", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                                Text("Upload", fontSize = 11.sp, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -970,16 +982,39 @@ fun SettingsScreen(
                         }
                     }
                     item {
-                        ChoiceRow(
-                            title = "Play Button Mode",
-                            current = config.playButtonMode,
-                            options = listOf(
-                                "save" to "Battery Save",
-                                "latest_state_all" to "Latest State (All)",
-                                "latest_state_local" to "Latest State (Local)",
-                            ),
-                            onSelect = { onUpdateConfig(ConfigPatchDTO(playButtonMode = it)) },
-                        )
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Play Button Mode", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(
+                                        "save" to "Save",
+                                        "latest_state_all" to "Latest State",
+                                        "latest_state_local" to "Local State",
+                                    ).forEach { (k, label) ->
+                                        val selected = config.playButtonMode == k || (k == "save" && config.playButtonMode.isBlank())
+                                        if (selected) {
+                                            Button(
+                                                onClick = { onUpdateConfig(ConfigPatchDTO(playButtonMode = k)) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                            ) { Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { onUpdateConfig(ConfigPatchDTO(playButtonMode = k)) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                            ) { Text(label, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                                        }
+                                    }
+                                }
+                                val playDesc = when (config.playButtonMode) {
+                                    "latest_state_all" -> "Resumes the newest save state across all devices (local or server)."
+                                    "latest_state_local" -> "Resumes only the newest save state saved on this device."
+                                    else -> "Starts from the battery save (.srm / memory card), synced with RomM."
+                                }
+                                Text(playDesc, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
@@ -1984,4 +2019,21 @@ private fun formatSizeBytes(bytes: Long): String {
         bytes >= 1024L -> "${bytes / 1024L} KB"
         else -> "$bytes B"
     }
+}
+
+
+private fun shortEmuTitle(raw: String): String {
+    var s = raw.trim()
+    val prefixes = listOf("Nintendo - ", "Sony - ", "Sega - ", "Atari - ", "NEC - ", "SNK - ", "Arcade - ")
+    for (p in prefixes) {
+        if (s.startsWith(p, ignoreCase = true)) {
+            s = s.substring(p.length).trim()
+            break
+        }
+    }
+    val paren = s.indexOf(" (")
+    if (paren > 0 && s.endsWith(")")) {
+        return s.substring(paren + 2, s.length - 1).trim()
+    }
+    return s
 }

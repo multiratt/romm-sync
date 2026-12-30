@@ -107,3 +107,37 @@ func TestImportBIOSStreamValidationAnd403Fallback(t *testing.T) {
 		t.Fatalf("expected local file persisted: %v", err)
 	}
 }
+
+func TestFilterActivePlatformsAndCustomBIOSSafety(t *testing.T) {
+	// Empty 0-ROM platforms are excluded when at least one platform has games.
+	filtered := filterActivePlatforms([]store.Platform{
+		{ID: 1, Name: "PS1", RocknixDir: "psx", RomCount: 2},
+		{ID: 2, Name: "PSP Minis", RocknixDir: "psp", RomCount: 0},
+	})
+	if len(filtered) != 1 || filtered[0].RocknixDir != "psx" {
+		t.Fatalf("expected only psx active, got %+v", filtered)
+	}
+
+	// Custom extensions allowed only when allowCustom=true; dangerous/game images always blocked.
+	if _, err := ValidateBIOSFileNameAndExtWithOpts("custom.xyz", false); err == nil {
+		t.Fatalf("expected rejection for unknown ext when allowCustom=false")
+	}
+	if got, err := ValidateBIOSFileNameAndExtWithOpts("custom.xyz", true); err != nil || got != "custom.xyz" {
+		t.Fatalf("expected accept for custom.xyz when allowCustom=true, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{"game.iso", "game.chd", "app.apk", "run.exe", "script.sh"} {
+		if _, err := ValidateBIOSFileNameAndExtWithOpts(bad, true); err == nil {
+			t.Fatalf("expected blocklist rejection for %s even with allowCustom=true", bad)
+		}
+	}
+	if _, err := SanitizeBIOSSubfolder("../escape"); err == nil {
+		t.Fatalf("expected subfolder traversal rejection")
+	}
+	if sub, err := SanitizeBIOSSubfolder("/dc/"); err != nil || sub != "dc" {
+		t.Fatalf("expected sanitized dc, got %q err=%v", sub, err)
+	}
+	// Known archive BIOS allowed without allowCustom.
+	if got, err := ValidateBIOSFileNameAndExtWithOpts("neocd.zip", false); err != nil || got != "neocd.zip" {
+		t.Fatalf("expected neocd.zip accepted, got %q err=%v", got, err)
+	}
+}

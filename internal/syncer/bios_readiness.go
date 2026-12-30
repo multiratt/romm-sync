@@ -31,17 +31,99 @@ var (
 )
 
 var allowedBIOSExts = map[string]bool{
-	".bin":  true,
-	".rom":  true,
-	".bios": true,
-	".img":  true,
-	".pce":  true,
-	".sms":  true,
-	".gg":   true,
+	".bin":   true,
+	".rom":   true,
+	".bios":  true,
+	".img":   true,
+	".pce":   true,
+	".sms":   true,
+	".gg":    true,
+	".dat":   true,
+	".ic":    true,
+	".lo":    true,
+	".a500":  true,
+	".a1200": true,
+	".st":    true,
+	".fd":    true,
+	".raw":   true,
+	".keys":  true,
+}
+
+var blockedBIOSExts = map[string]bool{
+	".apk":  true,
+	".exe":  true,
+	".msi":  true,
+	".sh":   true,
+	".bat":  true,
+	".so":   true,
+	".dll":  true,
+	".dmg":  true,
+	".pkg":  true,
+	".iso":  true,
+	".cso":  true,
+	".chd":  true,
+	".rvz":  true,
+	".wbfs": true,
+	".nsp":  true,
+	".xci":  true,
+	".cue":  true,
 }
 
 var allowedArchiveBIOSNames = map[string]bool{
-	"neogeo.zip": true,
+	"neogeo.zip":     true,
+	"neocd.zip":      true,
+	"pgm.zip":        true,
+	"skns.zip":       true,
+	"awbios.zip":     true,
+	"naomi.zip":      true,
+	"atomiswave.zip": true,
+}
+
+// filterActivePlatforms returns only platforms that have games (RomCount > 0 || LocalCount > 0).
+// If no platform in the store reports a count (e.g. minimal unit test fixtures), all are returned.
+func filterActivePlatforms(plats []store.Platform) []store.Platform {
+	hasAnyCount := false
+	for _, p := range plats {
+		if p.RomCount > 0 || p.LocalCount > 0 {
+			hasAnyCount = true
+			break
+		}
+	}
+	if !hasAnyCount {
+		return plats
+	}
+	out := make([]store.Platform, 0, len(plats))
+	for _, p := range plats {
+		if p.RomCount > 0 || p.LocalCount > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SanitizeBIOSSubfolder validates an optional relative subfolder inside BIOSDir (e.g. "dc", "fbneo").
+func SanitizeBIOSSubfolder(subDir string) (string, error) {
+	s := strings.ReplaceAll(strings.TrimSpace(subDir), "\\", "/")
+	s = strings.Trim(s, "/")
+	if s == "" || s == "." || strings.EqualFold(s, "root") {
+		return "", nil
+	}
+	if strings.HasPrefix(s, "/") || strings.Contains(s, ":") {
+		return "", fmt.Errorf("%w: invalid subfolder %q", ErrBIOSInvalidFormat, subDir)
+	}
+	parts := strings.Split(s, "/")
+	cleanParts := make([]string, 0, len(parts))
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p == "" || p == "." {
+			continue
+		}
+		if p == ".." || strings.HasPrefix(p, ".") {
+			return "", fmt.Errorf("%w: invalid subfolder segment %q", ErrBIOSInvalidFormat, p)
+		}
+		cleanParts = append(cleanParts, p)
+	}
+	return strings.Join(cleanParts, string(filepath.Separator)), nil
 }
 
 // BIOSImportResult reports the outcome of importing a user-supplied BIOS file.
@@ -75,6 +157,7 @@ type EmulatorReadinessEntry struct {
 	CoreStatus         string      `json:"core_status"`
 	SupportsHLE        bool        `json:"supports_hle"`
 	BIOSRequired       bool        `json:"bios_required"`
+	AllowBIOSUpload    bool        `json:"allow_bios_upload"`
 	BIOSStatus         string      `json:"bios_status"`
 	BIOSSummary        string      `json:"bios_summary"`
 	BIOSReadyCount     int         `json:"bios_ready_count"`
@@ -97,8 +180,14 @@ type BIOSOverview struct {
 }
 
 // ValidateBIOSFileNameAndExt sanitizes a filename against path traversal and enforces
-// BIOS file extensions (allowing .zip only for known archive BIOS such as neogeo.zip).
+// strict known BIOS extensions.
 func ValidateBIOSFileNameAndExt(rawName string) (string, error) {
+	return ValidateBIOSFileNameAndExtWithOpts(rawName, false)
+}
+
+// ValidateBIOSFileNameAndExtWithOpts validates a BIOS filename. When allowCustom is true,
+// unknown extensions/archives are accepted as long as they are not on the safety blocklist.
+func ValidateBIOSFileNameAndExtWithOpts(rawName string, allowCustom bool) (string, error) {
 	s := strings.ReplaceAll(strings.TrimSpace(rawName), "\\", "/")
 	clean := filepath.Base(s)
 	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, ".") {
@@ -106,16 +195,19 @@ func ValidateBIOSFileNameAndExt(rawName string) (string, error) {
 	}
 	low := strings.ToLower(clean)
 	ext := filepath.Ext(low)
-	if ext == ".zip" {
-		if allowedArchiveBIOSNames[low] {
+	if blockedBIOSExts[ext] {
+		return "", fmt.Errorf("%w: %q files cannot be uploaded as BIOS", ErrBIOSInvalidFormat, ext)
+	}
+	if ext == ".zip" || ext == ".7z" {
+		if allowedArchiveBIOSNames[low] || allowCustom {
 			return clean, nil
 		}
-		return "", fmt.Errorf("%w: .zip archives are only accepted for known arcade BIOS (e.g. neogeo.zip)", ErrBIOSInvalidFormat)
+		return "", fmt.Errorf("%w: %s archives require known arcade BIOS names (or enable Allow custom / unknown BIOS file)", ErrBIOSInvalidFormat, ext)
 	}
-	if !allowedBIOSExts[ext] {
-		return "", fmt.Errorf("%w: %q is not a supported BIOS extension (.bin, .rom, .bios, .img, .pce, .sms, .gg)", ErrBIOSInvalidFormat, ext)
+	if allowedBIOSExts[ext] || allowCustom {
+		return clean, nil
 	}
-	return clean, nil
+	return "", fmt.Errorf("%w: %q is not a standard BIOS extension (enable Allow custom / unknown BIOS file to import it)", ErrBIOSInvalidFormat, ext)
 }
 
 // ExpectedBIOSFilesForPlatformDir returns sorted known BIOS filenames for a platform directory slug.
@@ -168,6 +260,22 @@ func coreToPlatformDirs(core string) []string {
 		return []string{"atari5200"}
 	case strings.Contains(c, "prosystem"):
 		return []string{"atari7800"}
+	case strings.Contains(c, "opera"):
+		return []string{"3do"}
+	case strings.Contains(c, "a5200"):
+		return []string{"atari5200"}
+	case strings.Contains(c, "hatari"):
+		return []string{"atarist"}
+	case strings.Contains(c, "bluemsx"):
+		return []string{"msx", "msx2", "coleco"}
+	case strings.Contains(c, "freeintv"):
+		return []string{"intellivision"}
+	case strings.Contains(c, "neocd"):
+		return []string{"neocd"}
+	case strings.Contains(c, "pcfx"):
+		return []string{"pcfx"}
+	case strings.Contains(c, "mame"):
+		return []string{"mame", "arcade"}
 	default:
 		return nil
 	}
@@ -249,18 +357,39 @@ func (m *Manager) ImportBIOSFileFromStream(
 	uploadToServer bool,
 	allowUnverifiedOverwrite bool,
 ) (*BIOSImportResult, error) {
-	cleanName, err := ValidateBIOSFileNameAndExt(rawFileName)
+	return m.ImportBIOSFileFromStreamWithOpts(ctx, rawFileName, r, platformID, "", uploadToServer, allowUnverifiedOverwrite, false)
+}
+
+func (m *Manager) ImportBIOSFileFromStreamWithOpts(
+	ctx context.Context,
+	rawFileName string,
+	r io.Reader,
+	platformID int,
+	subDir string,
+	uploadToServer bool,
+	allowUnverifiedOverwrite bool,
+	allowCustom bool,
+) (*BIOSImportResult, error) {
+	cleanName, err := ValidateBIOSFileNameAndExtWithOpts(rawFileName, allowCustom)
+	if err != nil {
+		return nil, err
+	}
+	cleanSub, err := SanitizeBIOSSubfolder(subDir)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(m.cfg.BIOSDir) == "" {
 		return nil, fmt.Errorf("BIOS directory is not configured")
 	}
-	if err := os.MkdirAll(m.cfg.BIOSDir, 0o755); err != nil {
+	targetDir := m.cfg.BIOSDir
+	if cleanSub != "" {
+		targetDir = filepath.Join(m.cfg.BIOSDir, cleanSub)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create BIOS directory: %w", err)
 	}
 
-	destPath := filepath.Join(m.cfg.BIOSDir, cleanName)
+	destPath := filepath.Join(targetDir, cleanName)
 	// Confirm final path stays strictly inside BIOSDir.
 	absDir, _ := filepath.Abs(m.cfg.BIOSDir)
 	absDest, _ := filepath.Abs(destPath)
@@ -478,6 +607,7 @@ func (m *Manager) BuildBIOSOverview(ctx context.Context, coresDir string, androi
 
 		card.BIOSTotalCount = len(card.BIOSEntries)
 		card.BIOSRequired = card.BIOSTotalCount > 0
+		card.AllowBIOSUpload = true
 		var localVerified []BIOSEntry
 		var localAny []BIOSEntry
 		hasServerOnly := false

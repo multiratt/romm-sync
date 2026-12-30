@@ -215,6 +215,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	uploadToServer := true
 	allowOverwrite := false
+	allowCustom := false
+	subDir := ""
 	platformID := 0
 	var result *syncer.BIOSImportResult
 	var importErr error
@@ -238,7 +240,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		if name == "file" && part.FileName() != "" {
 			gotFile = true
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-			result, importErr = s.mgr.ImportBIOSFileFromStream(ctx, part.FileName(), part, platformID, uploadToServer, allowOverwrite)
+			result, importErr = s.mgr.ImportBIOSFileFromStreamWithOpts(ctx, part.FileName(), part, platformID, subDir, uploadToServer, allowOverwrite, allowCustom)
 			cancel()
 			_ = part.Close()
 			continue
@@ -252,6 +254,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			uploadToServer = val == "1" || strings.EqualFold(val, "true") || strings.EqualFold(val, "on")
 		case "allow_overwrite":
 			allowOverwrite = val == "1" || strings.EqualFold(val, "true") || strings.EqualFold(val, "on")
+		case "allow_custom":
+			allowCustom = val == "1" || strings.EqualFold(val, "true") || strings.EqualFold(val, "on")
+		case "sub_dir":
+			subDir = val
 		case "platform_id":
 			if v, err := strconv.Atoi(val); err == nil && v > 0 {
 				platformID = v
@@ -371,10 +377,12 @@ const indexHTML = `<!doctype html>
   <div class="card">
     <div id="drop" class="drop">
       <div>Select or drop your own BIOS file here</div>
-      <input id="file" type="file" accept=".bin,.rom,.bios,.img,.pce,.sms,.gg,.zip">
+      <input id="file" type="file">
     </div>
     <label class="opt"><input id="upSrv" type="checkbox" checked> Also upload to RomM server (for syncing to other devices)</label>
     <label class="opt"><input id="allowOv" type="checkbox"> Allow replacing a verified official BIOS with a mismatched file</label>
+    <label class="opt"><input id="allowCu" type="checkbox"> Allow custom / unknown BIOS file</label>
+    <label class="opt">Subfolder: <select id="subDir" style="margin-left:6px;background:#0e121a;color:#eef2f8;border:1px solid #2a3448;border-radius:6px;padding:4px 8px"><option value="">Root (bios/)</option><option value="dc">dc/</option><option value="fbneo">fbneo/</option><option value="neocd">neocd/</option><option value="pcsx2">pcsx2/</option><option value="PPSSPP">PPSSPP/</option></select></label>
     <button id="btn">Upload BIOS</button>
     <div id="bar" class="bar"><div id="fill"></div></div>
     <div id="msg" class="msg"></div>
@@ -433,6 +441,8 @@ btn.addEventListener('click', () => {
   const fd = new FormData();
   fd.append('upload_server', document.getElementById('upSrv').checked ? '1' : '0');
   fd.append('allow_overwrite', document.getElementById('allowOv').checked ? '1' : '0');
+  fd.append('allow_custom', document.getElementById('allowCu').checked ? '1' : '0');
+  fd.append('sub_dir', document.getElementById('subDir').value || '');
   fd.append('file', f);
 
   btn.disabled = true;

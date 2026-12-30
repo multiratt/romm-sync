@@ -1583,7 +1583,7 @@ func (e *Engine) BuildBIOSOverviewJSON() (string, error) {
 	return marshalJSON(ov)
 }
 
-func (e *Engine) ImportBIOSFileJSON(srcPath, displayName string, platformID int, uploadToServer, allowUnverifiedOverwrite bool) (string, error) {
+func (e *Engine) ImportBIOSFileJSON(srcPath, displayName string, platformID int, subDir string, uploadToServer, allowUnverifiedOverwrite, allowCustom bool) (string, error) {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return "", err
@@ -1595,7 +1595,7 @@ func (e *Engine) ImportBIOSFileJSON(srcPath, displayName string, platformID int,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := e.mgr.ImportBIOSFileFromStream(ctx, name, f, platformID, uploadToServer, allowUnverifiedOverwrite)
+	res, err := e.mgr.ImportBIOSFileFromStreamWithOpts(ctx, name, f, platformID, subDir, uploadToServer, allowUnverifiedOverwrite, allowCustom)
 	if err != nil {
 		return "", err
 	}

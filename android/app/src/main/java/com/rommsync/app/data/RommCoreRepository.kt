@@ -343,16 +343,20 @@ object RommCoreRepository {
         srcPath: String,
         displayName: String,
         platformId: Int,
+        subDir: String,
         uploadToServer: Boolean,
         allowUnverifiedOverwrite: Boolean,
+        allowCustom: Boolean,
     ): BIOSImportResultDTO = withContext(Dispatchers.IO) {
         json.decodeFromString(
             eng().importBIOSFileJSON(
                 srcPath,
                 displayName,
                 platformId.toLong(),
+                subDir,
                 uploadToServer,
                 allowUnverifiedOverwrite,
+                allowCustom,
             )
         )
     }

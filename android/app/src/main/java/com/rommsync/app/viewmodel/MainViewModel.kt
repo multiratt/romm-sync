@@ -1677,7 +1677,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importBiosUri(uri: Uri, platformId: Int = 0, uploadToServer: Boolean = true, allowUnverifiedOverwrite: Boolean = false) {
+    fun importBiosUri(uri: Uri, platformId: Int = 0, subDir: String = "", uploadToServer: Boolean = true, allowUnverifiedOverwrite: Boolean = false, allowCustom: Boolean = false) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val maxBytes = 64L * 1024L * 1024L
@@ -1720,8 +1720,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         srcPath = tmpFile.absolutePath,
                         displayName = displayName,
                         platformId = platformId,
+                        subDir = subDir,
                         uploadToServer = uploadToServer,
                         allowUnverifiedOverwrite = allowUnverifiedOverwrite,
+                        allowCustom = allowCustom,
                     )
                     loadSettingsExtras()
                     val notes = buildList {

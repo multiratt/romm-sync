@@ -398,7 +398,7 @@ fun AdaptiveAppShell(
                         onSyncSingleBios = { vm.syncSingleBios(it) },
                         onUploadSingleBios = { vm.uploadSingleBios(it) },
                         onDeleteLocalBios = { vm.deleteLocalBios(it) },
-                        onImportBiosUri = { uri, platId, upSrv, allowOv -> vm.importBiosUri(uri, platId, upSrv, allowOv) },
+                        onImportBiosUri = { uri, platId, subDir, upSrv, allowOv, allowCustom -> vm.importBiosUri(uri, platId, subDir, upSrv, allowOv, allowCustom) },
                         onRefreshRaConfigs = { vm.refreshRetroArchConfigFiles() },
                         onSelectRaConfigFile = { vm.loadRetroArchConfigFile(it) },
                         onEditRaConfigText = { vm.updateRaConfigEditorText(it) },

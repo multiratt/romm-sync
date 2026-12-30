@@ -371,6 +371,7 @@ data class EmulatorReadinessDTO(
     @SerialName("core_status") val coreStatus: String = "",
     @SerialName("supports_hle") val supportsHle: Boolean = false,
     @SerialName("bios_required") val biosRequired: Boolean = false,
+    @SerialName("allow_bios_upload") val allowBiosUpload: Boolean = true,
     @SerialName("bios_status") val biosStatus: String = "",
     @SerialName("bios_summary") val biosSummary: String = "",
     @SerialName("bios_ready_count") val biosReadyCount: Int = 0,

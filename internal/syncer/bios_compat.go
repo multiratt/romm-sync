@@ -95,6 +95,23 @@ var knownBIOSMap = map[string]knownBIOSSpec{
 	"lynxboot.img":        {PlatformDirs: []string{"lynx"}, OfficialMD5s: []string{"fcd403db69f54290b51035d82f835e7b"}, Label: "Atari Lynx"},
 	"5200.rom":            {PlatformDirs: []string{"atari5200"}, Label: "Atari 5200"},
 	"7800 bios (u).rom":   {PlatformDirs: []string{"atari7800"}, Label: "Atari 7800"},
+	"panafz10.bin":        {PlatformDirs: []string{"3do"}, Label: "3DO FZ-10"},
+	"panafz1.bin":         {PlatformDirs: []string{"3do"}, Label: "3DO FZ-1"},
+	"neocd_z.rom":         {PlatformDirs: []string{"neocd"}, Label: "Neo Geo CD"},
+	"neocd.zip":           {PlatformDirs: []string{"neocd"}, Label: "Neo Geo CD Archive"},
+	"000-lo.lo":           {PlatformDirs: []string{"neocd", "neogeo"}, Label: "Neo Geo LO ROM"},
+	"pcfx.rom":            {PlatformDirs: []string{"pcfx"}, Label: "PC-FX"},
+	"msx.rom":             {PlatformDirs: []string{"msx"}, Label: "MSX"},
+	"msx2.rom":            {PlatformDirs: []string{"msx2"}, Label: "MSX2"},
+	"coleco.rom":          {PlatformDirs: []string{"coleco"}, Label: "ColecoVision"},
+	"exec.bin":            {PlatformDirs: []string{"intellivision"}, Label: "Intellivision Exec"},
+	"grom.bin":            {PlatformDirs: []string{"intellivision"}, Label: "Intellivision GROM"},
+	"tos.img":             {PlatformDirs: []string{"atarist"}, Label: "Atari ST TOS"},
+	"pgm.zip":             {PlatformDirs: []string{"arcade", "fbneo"}, Label: "Arcade PGM"},
+	"skns.zip":            {PlatformDirs: []string{"arcade", "fbneo"}, Label: "Arcade SKNS"},
+	"awbios.zip":          {PlatformDirs: []string{"arcade", "fbneo", "dreamcast"}, Label: "Atomiswave"},
+	"naomi.zip":           {PlatformDirs: []string{"arcade", "fbneo", "dreamcast"}, Label: "NAOMI"},
+	"atomiswave.zip":      {PlatformDirs: []string{"arcade", "fbneo", "dreamcast"}, Label: "Atomiswave"},
 }
 
 func isIgnoredBIOSFile(name string) bool {
@@ -506,7 +523,7 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 	// 1b. Populate expected BIOS entries from knownBIOSMap for cached platforms (critical on Android
 	// where ROCKNIX's /usr/share/libretro/info directory does not exist).
 	if plats, pErr := m.store.ListPlatforms(); pErr == nil {
-		for _, p := range plats {
+		for _, p := range filterActivePlatforms(plats) {
 			coreName := emu.CanonicalCoreName(m.ActiveCoreFor(p.RocknixDir, "", ""))
 			for _, fname := range ExpectedBIOSFilesForPlatformDir(p.RocknixDir) {
 				e := ensure(fname)
@@ -1031,7 +1048,7 @@ func (m *Manager) BuildRequiredCoresForPlatforms(coresDir string, androidTarget 
 		androidDetected = DetectAndroidRetroArchCores(m.androidRetroArchRoot(), coresDir, m.detectedCoresCachePath())
 	}
 	byCore := map[string]*RequiredCoreEntry{}
-	for _, p := range plats {
+	for _, p := range filterActivePlatforms(plats) {
 		rawCore := m.ActiveCoreFor(p.RocknixDir, "", "")
 		if rawCore == "" {
 			continue
