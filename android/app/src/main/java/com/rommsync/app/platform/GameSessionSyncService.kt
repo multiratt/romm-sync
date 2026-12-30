@@ -54,11 +54,13 @@ class GameSessionSyncService : Service() {
         pollJob?.cancel()
         pollJob = serviceScope.launch {
             var totalUploads = 0
+            var pollDelayMs = 8_000L
             while (isActive) {
-                delay(4000L)
+                delay(pollDelayMs)
                 val res = runCatching { RommCoreRepository.pollActiveSession(sessionId) }.getOrNull() ?: continue
                 if (!res.active) break
                 val ups = res.uploadedSaves + res.uploadedStates
+                pollDelayMs = if (ups > 0) 5_000L else 10_000L
                 if (ups > 0 || res.queued > 0) {
                     totalUploads += ups
                     val detail = when {

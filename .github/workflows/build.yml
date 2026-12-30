@@ -96,8 +96,8 @@ jobs:
             VER="$(sed -n 's/.*AppVersion = "\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"
           fi
           APP_VERSION="${VER:-0.0.0}" make build-android-core
-          cd android && ./gradlew testDebugUnitTest assembleDebug
-          mkdir -p ../dist && cp app/build/outputs/apk/debug/app-debug.apk ../dist/romm-sync-android.apk
+          cd android && ./gradlew testDebugUnitTest assembleRelease
+          mkdir -p ../dist && cp app/build/outputs/apk/release/app-release.apk ../dist/romm-sync-android.apk
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v7

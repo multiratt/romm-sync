@@ -1,5 +1,9 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -152,7 +155,7 @@ fun LoginScreen(
                     enabled = busyMessage == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                 ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    Icon(ImageVector.vectorResource(R.drawable.ic_qr_code_scanner), contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Scan Setup QR Code")
                 }

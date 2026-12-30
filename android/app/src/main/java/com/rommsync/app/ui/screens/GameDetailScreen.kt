@@ -1,5 +1,9 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -270,7 +271,7 @@ fun GameDetailScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
-                    Icon(Icons.Default.CloudDownload, contentDescription = null)
+                    Icon(ImageVector.vectorResource(R.drawable.ic_cloud_download), contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Download ROM", fontWeight = FontWeight.Bold)
                 }
@@ -281,7 +282,7 @@ fun GameDetailScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
             ) {
-                Icon(Icons.Default.Save, contentDescription = null)
+                Icon(ImageVector.vectorResource(R.drawable.ic_save), contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Manage Saves & States")
             }
@@ -291,7 +292,7 @@ fun GameDetailScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
             ) {
-                Icon(Icons.Default.Sync, contentDescription = null)
+                Icon(ImageVector.vectorResource(R.drawable.ic_sync), contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Sync Now")
             }

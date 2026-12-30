@@ -1,5 +1,8 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -27,11 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -76,11 +75,12 @@ import com.rommsync.app.viewmodel.MainViewModel
 import com.rommsync.app.viewmodel.RootTab
 import com.rommsync.app.viewmodel.SubRoute
 
+@Composable
 private fun RootTab.icon(): ImageVector = when (this) {
     RootTab.HOME -> Icons.Default.Home
-    RootTab.RECENT -> Icons.Default.History
+    RootTab.RECENT -> ImageVector.vectorResource(R.drawable.ic_history)
     RootTab.SEARCH -> Icons.Default.Search
-    RootTab.DOWNLOADS -> Icons.Default.DownloadDone
+    RootTab.DOWNLOADS -> ImageVector.vectorResource(R.drawable.ic_download_done)
     RootTab.SETTINGS -> Icons.Default.Settings
 }
 
@@ -522,9 +522,9 @@ private fun ModernToastBanner(data: SnackbarData) {
     val lower = msg.lowercase()
     val (accent, icon) = when {
         "failed" in lower || "error" in lower || "could not" in lower || "missing" in lower || "not installed" in lower ->
-            RommColors.BadgeConflict to Icons.Default.ErrorOutline
+            RommColors.BadgeConflict to ImageVector.vectorResource(R.drawable.ic_error_outline)
         "conflict" in lower || "warning" in lower || "offline" in lower || "cancel" in lower || "allow " in lower ->
-            RommColors.BadgeQueue to Icons.Default.WarningAmber
+            RommColors.BadgeQueue to ImageVector.vectorResource(R.drawable.ic_warning_amber)
         "sync done" in lower || "synced" in lower || "downloaded" in lower || "uploaded" in lower ||
             "saved" in lower || "applied" in lower || "exported" in lower || "imported" in lower ||
             "connected" in lower || "cleared" in lower || "removed" in lower || "duplicated" in lower ||

@@ -1,5 +1,9 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -94,7 +97,7 @@ fun PlatformGamesScreen(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.heightIn(min = 34.dp),
             ) {
-                Icon(Icons.Default.FilterList, contentDescription = "Filter", modifier = Modifier.size(16.dp))
+                Icon(ImageVector.vectorResource(R.drawable.ic_filter_list), contentDescription = "Filter", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(if (filter.isNotBlank()) "Filter •" else "Filter", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
             }

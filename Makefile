@@ -16,7 +16,7 @@ NEXTUI_STAGE := $(DIST_DIR)/nextui-stage
 NEXTUI_PAK_DIR := $(NEXTUI_STAGE)/RomM-Sync.pak
 ONION_STAGE := $(DIST_DIR)/onion-stage
 ONION_APP_DIR := $(ONION_STAGE)/RomM-Sync
-APP_VERSION ?= 0.10.3
+APP_VERSION ?= 0.10.4
 UPDATE_REPO ?=
 ANDROID_HOME ?= $(HOME)/Android/Sdk
 ANDROID_NDK_HOME ?= $(shell ls -d $(ANDROID_HOME)/ndk/* 2>/dev/null | sort -V | tail -n 1)
@@ -29,7 +29,7 @@ ifneq ($(UPDATE_REPO),)
 LDFLAGS += -X romm-sync/internal/updater.DefaultRepo=$(UPDATE_REPO)
 endif
 
-GOMOBILE_LDFLAGS := -X romm-sync/internal/version.AppVersion=$(APP_VERSION)
+GOMOBILE_LDFLAGS := -s -w -X romm-sync/internal/version.AppVersion=$(APP_VERSION)
 ifneq ($(UPDATE_REPO),)
 GOMOBILE_LDFLAGS += -X romm-sync/internal/updater.DefaultRepo=$(UPDATE_REPO)
 endif
@@ -115,12 +115,12 @@ package-handhelds: package-rocknix package-knulli package-arkos package-muos pac
 build-android-core:
 	mkdir -p android/app/libs
 	ANDROID_HOME=$(ANDROID_HOME) ANDROID_NDK_HOME=$(ANDROID_NDK_HOME) PATH="$(GOPATH_BIN):$$PATH" \
-		gomobile bind -v -target=android/arm64 -androidapi 26 -ldflags="$(GOMOBILE_LDFLAGS)" -o android/app/libs/rommcore.aar ./mobile/rommcore
+		gomobile bind -v -trimpath -target=android/arm64 -androidapi 26 -ldflags="$(GOMOBILE_LDFLAGS)" -o android/app/libs/rommcore.aar ./mobile/rommcore
 
 build-android-apk:
 	mkdir -p $(DIST_DIR)
-	cd android && ANDROID_HOME=$(ANDROID_HOME) ANDROID_USER_HOME=$(ANDROID_USER_HOME) ./gradlew testDebugUnitTest assembleDebug
-	cp android/app/build/outputs/apk/debug/app-debug.apk $(ANDROID_APK_OUT)
+	cd android && ANDROID_HOME=$(ANDROID_HOME) ANDROID_USER_HOME=$(ANDROID_USER_HOME) ./gradlew testDebugUnitTest assembleRelease
+	cp android/app/build/outputs/apk/release/app-release.apk $(ANDROID_APK_OUT)
 
 build-all: package-handhelds build-android-core build-android-apk
 

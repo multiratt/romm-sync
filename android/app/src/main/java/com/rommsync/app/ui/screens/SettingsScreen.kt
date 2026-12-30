@@ -1,5 +1,9 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import android.net.Uri
 import com.rommsync.app.data.ReleaseInfoDTO
 import com.rommsync.app.platform.AndroidInputProfile
@@ -11,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.width
@@ -214,6 +217,7 @@ fun SettingsScreen(
         }
     }
     val selectedRaFile = raConfigFiles.firstOrNull { it.path == selectedRaConfigPath }
+    val rawByName = remember(biosEntries) { biosEntries.associate { it.first.fileName.lowercase() to it.second } }
     val isEditorModified = raConfigEditorText != raConfigLoadedText
 
     if (showExportLogDialog) {
@@ -791,7 +795,6 @@ fun SettingsScreen(
                     if (biosOverview.emulators.isNotEmpty()) {
                         items(biosOverview.emulators, key = { it.coreName }) { emu ->
                             val isExpanded = expandedEmulatorCores.contains(emu.coreName)
-                            val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
                             Card(
                                 modifier = Modifier.fillMaxWidth().animateContentSize(),
                                 colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
@@ -846,6 +849,13 @@ fun SettingsScreen(
 
                                     // Expanded body: direct Core (.so) & BIOS file rows (no redundant CORE/BIOS headers)
                                     if (isExpanded) {
+                                        Text(
+                                            "Core",
+                                            color = RommColors.TextMuted,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
                                         val coreLabel = when {
                                             emu.inRetroArch -> "READY"
                                             emu.downloaded -> "DOWNLOADED"
@@ -888,6 +898,15 @@ fun SettingsScreen(
                                             )
                                         }
 
+                                        if (emu.biosEntries.isNotEmpty()) {
+                                            Text(
+                                                "BIOS",
+                                                color = RommColors.TextMuted,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(top = 4.dp),
+                                            )
+                                        }
                                         emu.biosEntries.forEach { b ->
                                             val raw = rawByName[b.fileName.lowercase()].orEmpty()
                                             Row(
@@ -985,7 +1004,6 @@ fun SettingsScreen(
                         item {
                             Text("Other BIOS Files", color = RommColors.TextMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
-                        val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
                         items(biosOverview.otherBios) { b ->
                             val raw = rawByName[b.fileName.lowercase()].orEmpty()
                             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
@@ -1296,7 +1314,7 @@ fun SettingsScreen(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                             modifier = Modifier.heightIn(min = 36.dp),
                                         ) {
-                                            Icon(Icons.Default.FilterList, contentDescription = "Filter", modifier = Modifier.size(16.dp))
+                                            Icon(ImageVector.vectorResource(R.drawable.ic_filter_list), contentDescription = "Filter", modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
                                             Text(
                                                 if (raFilterQuery.isNotBlank()) "Filter: $raFilterQuery" else "Filter Key",
@@ -1304,6 +1322,30 @@ fun SettingsScreen(
                                                 softWrap = false,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val fq = raFilterQuery.trim()
+                                                val textToCopy = if (fq.isNotEmpty()) {
+                                                    raConfigEditorText.lines().filter { it.contains(fq, ignoreCase = true) }.joinToString("\n")
+                                                } else {
+                                                    raConfigEditorText
+                                                }
+                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("RetroArch Config", textToCopy))
+                                                val msg = if (fq.isNotEmpty()) {
+                                                    val cnt = if (textToCopy.isBlank()) 0 else textToCopy.lines().size
+                                                    "Copied $cnt matching line(s)"
+                                                } else {
+                                                    "Copied config text"
+                                                }
+                                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                            enabled = raConfigEditorText.isNotEmpty(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 36.dp),
+                                        ) {
+                                            Text("Copy", maxLines = 1, softWrap = false)
                                         }
                                         if (raFilterQuery.isNotBlank()) {
                                             TextButton(onClick = {

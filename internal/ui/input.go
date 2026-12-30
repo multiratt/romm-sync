@@ -633,3 +633,13 @@ func mapTokenWithNavMap(tok string, swapAB bool, navMap map[string]string, isGam
 	}
 	return def
 }
+
+// HasHeldRepeat returns true when a directional button is currently held for auto-repeat.
+func (m *InputMapper) HasHeldRepeat() bool {
+	switch m.heldAction {
+	case ActionUp, ActionDown, ActionLeft, ActionRight:
+		return true
+	default:
+		return false
+	}
+}

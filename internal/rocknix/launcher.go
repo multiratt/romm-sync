@@ -1239,7 +1239,7 @@ func startMidGameFileWatcher(
 	onStateSaved func(slotKey, statePath, thumbPath, core string),
 	onSaveChanged func(savePath, core string),
 ) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

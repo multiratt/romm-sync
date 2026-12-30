@@ -166,6 +166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastOnlineCheckAtMs: Long = 0L
     private var lastUpdateCheckAtMs: Long = 0L
     private var periodicUpdateJob: Job? = null
+    @Volatile private var hostInForeground: Boolean = true
     private val updateCheckIntervalMs: Long = 15L * 60L * 1000L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -204,6 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissionsAndInit() {
+        hostInForeground = true
         val ctx = getApplication<Application>()
         val granted = StoragePermissionHelper.hasAllFilesAccess()
         val raList = RetroArchLauncher.detectInstalled(ctx)
@@ -685,6 +687,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onHostPaused() {
+        hostInForeground = false
         if (_state.value.activeSessionId != null) {
             activeSessionSawPause = true
         }
@@ -1853,7 +1856,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 delay(updateCheckIntervalMs)
                 val cur = _state.value
-                if (!cur.updateCheckBusy && !cur.showUpdatePopup) {
+                if (hostInForeground && !cur.updateCheckBusy && !cur.showUpdatePopup) {
                     checkForUpdates(manual = false)
                 }
             }

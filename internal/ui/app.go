@@ -299,14 +299,18 @@ func (a *App) Run() error {
 			continue
 		}
 
-		// Background connectivity probe every 15s while idle.
-		if a.cfg.IsConfigured() && time.Since(a.lastProbe) >= 15*time.Second && !a.isBusy() {
+		// Background connectivity probe: 45s when already online, 15s when offline to reconnect promptly.
+		probeInterval := 45 * time.Second
+		if !a.mgr.IsOnline() {
+			probeInterval = 15 * time.Second
+		}
+		if a.cfg.IsConfigured() && time.Since(a.lastProbe) >= probeInterval && !a.isBusy() {
 			a.lastProbe = time.Now()
 			go a.probeAndMaybeSync(false)
 		}
 
-		// Refresh clock/battery every 15s even when idle.
-		if (a.cfg.ShowHeaderClock || a.cfg.ShowHeaderBattery) && time.Since(a.lastStatusTick) >= 15*time.Second {
+		// Refresh clock/battery every 30s even when idle (saves handheld CPU wakeups).
+		if (a.cfg.ShowHeaderClock || a.cfg.ShowHeaderBattery) && time.Since(a.lastStatusTick) >= 30*time.Second {
 			a.lastStatusTick = time.Now()
 			a.markDirty()
 		}
@@ -318,7 +322,14 @@ func (a *App) Run() error {
 		}
 
 		now := a.display.Lib.GetTicks()
-		ev, ok := a.display.Lib.WaitEventTimeout(33)
+		waitMS := int32(250)
+		a.mu.Lock()
+		activeAnim := a.busy || (a.toastText != "" && time.Now().Before(a.toastUntil))
+		a.mu.Unlock()
+		if activeAnim || a.input.HasHeldRepeat() {
+			waitMS = 33
+		}
+		ev, ok := a.display.Lib.WaitEventTimeout(waitMS)
 		if ok {
 			a.processSDLEvent(ev, now)
 			for {

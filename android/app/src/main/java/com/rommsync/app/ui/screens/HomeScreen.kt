@@ -1,5 +1,8 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,8 +25,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
@@ -71,7 +72,7 @@ fun HomeScreen(
     onOpenPlatform: (PlatformDTO) -> Unit,
 ) {
     val tiles = buildList {
-        add(HomeTile("Recent Play", "$recentCount game(s)", icon = Icons.Default.History, tint = RommColors.BadgeOther, onClick = onOpenRecent))
+        add(HomeTile("Recent Play", "$recentCount game(s)", icon = ImageVector.vectorResource(R.drawable.ic_history), tint = RommColors.BadgeOther, onClick = onOpenRecent))
         add(HomeTile("Search ROMs", "All platforms", icon = Icons.Default.Search, tint = RommColors.Primary, onClick = onOpenSearch))
         platforms.forEach { p ->
             val romWord = if (p.romCount == 1) "1 ROM" else "${p.romCount} ROMs"
@@ -79,7 +80,7 @@ fun HomeScreen(
             val (abbr, color) = platformVisual(p)
             add(HomeTile(p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
         }
-        add(HomeTile("Downloads", "$downloadedCount local", icon = Icons.Default.DownloadDone, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
+        add(HomeTile("Downloads", "$downloadedCount local", icon = ImageVector.vectorResource(R.drawable.ic_download_done), tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
         add(HomeTile("Settings", "Sync, BIOS & App", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
     }
 

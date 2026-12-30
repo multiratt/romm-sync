@@ -1,6 +1,17 @@
 package com.rommsync.app.ui.components
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import android.content.Context
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.DisposableEffect
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.BroadcastReceiver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,12 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.BatteryStd
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -263,12 +269,59 @@ fun HeaderStatusBar(
     var battery by remember { mutableStateOf(DeviceInfoHelper.batteryPercent(context)) }
     var charging by remember { mutableStateOf(DeviceInfoHelper.isCharging(context)) }
 
-    LaunchedEffect(showClock, showBattery) {
-        while (showClock || showBattery) {
-            clock = DeviceInfoHelper.formattedClock()
-            battery = DeviceInfoHelper.batteryPercent(context)
-            charging = DeviceInfoHelper.isCharging(context)
-            delay(30_000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, showClock, showBattery) {
+        if (!showClock && !showBattery) {
+            onDispose { }
+        } else {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_TIME_TICK -> clock = DeviceInfoHelper.formattedClock()
+                        Intent.ACTION_BATTERY_CHANGED -> {
+                            battery = DeviceInfoHelper.batteryPercent(context)
+                            charging = DeviceInfoHelper.isCharging(context)
+                        }
+                    }
+                }
+            }
+            var registered = false
+            fun refreshAndRegister() {
+                if (showClock) clock = DeviceInfoHelper.formattedClock()
+                if (showBattery) {
+                    battery = DeviceInfoHelper.batteryPercent(context)
+                    charging = DeviceInfoHelper.isCharging(context)
+                }
+                if (!registered) {
+                    val filter = IntentFilter().apply {
+                        if (showClock) addAction(Intent.ACTION_TIME_TICK)
+                        if (showBattery) addAction(Intent.ACTION_BATTERY_CHANGED)
+                    }
+                    runCatching { context.registerReceiver(receiver, filter) }
+                    registered = true
+                }
+            }
+            fun unregisterSafe() {
+                if (registered) {
+                    runCatching { context.unregisterReceiver(receiver) }
+                    registered = false
+                }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> refreshAndRegister()
+                    Lifecycle.Event.ON_STOP -> unregisterSafe()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                refreshAndRegister()
+            }
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                unregisterSafe()
+            }
         }
     }
 
@@ -308,7 +361,7 @@ fun HeaderStatusBar(
                 .padding(horizontal = 7.dp, vertical = 3.dp),
         ) {
             Icon(
-                imageVector = if (online) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                imageVector = if (online) ImageVector.vectorResource(R.drawable.ic_cloud_done) else ImageVector.vectorResource(R.drawable.ic_cloud_off),
                 contentDescription = if (online) "Online" else "Offline",
                 tint = if (online) RommColors.BadgeSync else RommColors.BadgeOffline,
                 modifier = Modifier.size(14.dp),
@@ -325,7 +378,7 @@ fun HeaderStatusBar(
         }
         if (showBattery && battery != null) {
             Icon(
-                imageVector = if (charging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
+                imageVector = if (charging) ImageVector.vectorResource(R.drawable.ic_battery_charging_full) else ImageVector.vectorResource(R.drawable.ic_battery_std),
                 contentDescription = "Battery",
                 tint = RommColors.TextMuted,
                 modifier = Modifier.size(15.dp),
@@ -362,7 +415,7 @@ fun CoverImage(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Default.SportsEsports,
+                imageVector = ImageVector.vectorResource(R.drawable.ic_sports_esports),
                 contentDescription = contentDescription,
                 tint = RommColors.TextMuted,
                 modifier = Modifier.size(32.dp),

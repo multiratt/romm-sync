@@ -1,5 +1,9 @@
 package com.rommsync.app.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,7 +58,7 @@ fun PermissionScreen(
                 modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = RommColors.Primary, modifier = Modifier.size(40.dp))
+                Icon(ImageVector.vectorResource(R.drawable.ic_folder_open), contentDescription = null, tint = RommColors.Primary, modifier = Modifier.size(40.dp))
                 Text(
                     "Storage Access Required",
                     style = MaterialTheme.typography.headlineSmall,
