@@ -282,45 +282,11 @@ func DetectAndroidRetroArchCores(raRoot, coresDir, cachePath string) map[string]
 	dispToCore := buildDisplayNameToCoreMap()
 
 	if strings.TrimSpace(raRoot) != "" {
-		// 2. RetroArch/config/<DisplayName>/*.opt|*.cfg (excluding .romm.bak)
+		// Note: Do NOT treat RetroArch/config/<DisplayName>/*.cfg|*.opt as proof that a
+		// core .so is installed — RomM-Sync itself writes per-game overrides and options
+		// (e.g. gambatte_gb_bootloader = "disabled") into that folder before launch, which
+		// previously caused false-positive READY badges when the .so was missing.
 		cfgDir := filepath.Join(raRoot, "config")
-		if dirs, err := os.ReadDir(cfgDir); err == nil {
-			for _, d := range dirs {
-				if !d.IsDir() {
-					continue
-				}
-				canon, ok := dispToCore[strings.ToLower(d.Name())]
-				if !ok {
-					continue
-				}
-				files, fErr := os.ReadDir(filepath.Join(cfgDir, d.Name()))
-				if fErr != nil {
-					continue
-				}
-				hasCfg := false
-				for _, f := range files {
-					if f.IsDir() {
-						continue
-					}
-					low := strings.ToLower(f.Name())
-					if strings.HasSuffix(low, ".romm.bak") {
-						continue
-					}
-					if strings.HasSuffix(low, ".opt") || strings.HasSuffix(low, ".cfg") || strings.HasSuffix(low, ".rmp") {
-						hasCfg = true
-						break
-					}
-				}
-				if hasCfg {
-					c := ensure(canon)
-					c.InRetroArch = true
-					if c.Source == "" {
-						c.Source = "retroarch_config"
-					}
-					result[canon] = c
-				}
-			}
-		}
 
 		// 2b. RetroArch/config/retroarch-core-options.cfg option-key prefixes
 		coreOptsPath := filepath.Join(cfgDir, "retroarch-core-options.cfg")

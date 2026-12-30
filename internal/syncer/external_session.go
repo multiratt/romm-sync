@@ -1179,7 +1179,10 @@ func parseRetroArchDiagLines(lines []string, platformDir, core string) RetroArch
 			diag.StateLoadFailed = true
 		}
 		if strings.Contains(low, "failed to open libretro core") ||
-			(strings.Contains(low, "cannot open shared object") && strings.Contains(low, "_libretro")) {
+			(strings.Contains(low, "cannot open shared object") && strings.Contains(low, "_libretro")) ||
+			(strings.Contains(low, "--libretro argument") && strings.Contains(low, "is not a file")) ||
+			strings.Contains(low, "dynamic libretro cores, but path is not set") ||
+			strings.Contains(low, "init_libretro_symbols") {
 			diag.CoreMissing = true
 		}
 	}
@@ -1215,7 +1218,7 @@ func harvestRetroArchLogDiagnostics(raLogDir, raRoot string, startTime time.Time
 	if raRoot != "" {
 		cands = append(cands, candidate{path: filepath.Join(raRoot, "logs", "retroarch.log"), remove: false})
 	}
-	keywords := []string{"sram", "save", "state", "override", "mgba", "pcsx", "bios", "error", "warn", "libretro core"}
+	keywords := []string{"sram", "save", "state", "override", "mgba", "pcsx", "gambatte", "bios", "error", "warn", "libretro", "init_libretro_symbols", "fatal"}
 	for _, c := range cands {
 		fi, err := os.Stat(c.path)
 		if err != nil || fi.IsDir() {

@@ -1191,4 +1191,14 @@ func TestParseRetroArchDiagLines(t *testing.T) {
 	if !d3.CoreMissing || !strings.Contains(d3.Message, "mgba_libretro_android.so") {
 		t.Fatalf("expected CoreMissing diag, got %+v", d3)
 	}
+
+	// Missing --libretro on RetroArch 1.22.2
+	d4 := parseRetroArchDiagLines([]string{
+		`--libretro argument "/data/user/0/com.retroarch.aarch64/cores/gambatte_libretro_android.so" is not a file, core name or directory. Ignoring.`,
+		`[Core] Frontend is built for dynamic libretro cores, but path is not set. Cannot continue.`,
+		`Fatal error received in: "init_libretro_symbols()"`,
+	}, "gb", "gambatte")
+	if !d4.CoreMissing || !strings.Contains(d4.Message, "gambatte_libretro_android.so") {
+		t.Fatalf("expected CoreMissing diag for missing --libretro, got %+v", d4)
+	}
 }

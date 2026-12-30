@@ -74,8 +74,9 @@ func TestDetectAndroidRetroArchCores(t *testing.T) {
 
 	got := DetectAndroidRetroArchCores(raRoot, coresDir, cachePath)
 
-	if g := got["gambatte"]; !g.InRetroArch || g.Version != "v0.5.0" {
-		t.Errorf("gambatte mismatch: %+v", g)
+	// config/<Core>/*.opt alone (without .so/log/cache/lrtl) must NOT falsely report InRetroArch=true.
+	if g := got["gambatte"]; g.InRetroArch || g.Version != "v0.5.0" {
+		t.Errorf("gambatte mismatch (expected InRetroArch=false, Version=v0.5.0): %+v", g)
 	}
 	if m := got["mgba"]; !m.InRetroArch {
 		t.Errorf("mgba mismatch: %+v", m)
@@ -118,7 +119,10 @@ func TestDetectAndroidRetroArchCores(t *testing.T) {
 		), 0o644)
 
 		got2 := DetectAndroidRetroArchCores(ra2, cores2, cache2)
-		for _, core := range []string{"mupen64plus_next", "flycast", "ppsspp", "genesis_plus_gx"} {
+		if got2["mupen64plus_next"].InRetroArch {
+			t.Errorf("expected mupen64plus_next .opt alone NOT to report InRetroArch, got %+v", got2["mupen64plus_next"])
+		}
+		for _, core := range []string{"flycast", "ppsspp", "genesis_plus_gx"} {
 			if !got2[core].InRetroArch {
 				t.Errorf("expected %s to be detected InRetroArch, got %+v", core, got2[core])
 			}
