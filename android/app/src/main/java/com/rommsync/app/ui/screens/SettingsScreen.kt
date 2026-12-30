@@ -23,6 +23,7 @@ import android.content.res.Configuration
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -204,7 +205,8 @@ fun SettingsScreen(
     var biosAllowCustom by remember { mutableStateOf(false) }
     var biosSubDir by remember { mutableStateOf("") }
     var showCoresBiosHelp by remember { mutableStateOf(false) }
-    var expandedEmulatorCore by remember { mutableStateOf<String?>(null) }
+    var expandedEmulatorCores by remember { mutableStateOf(setOf<String>()) }
+    var pendingRedownloadCore by remember { mutableStateOf<Pair<String, String>?>(null) }
     val biosPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             onImportBiosUri(uri, pendingBiosUploadPlatformId, biosSubDir, biosUploadToServer, biosAllowOverwrite, biosAllowCustom)
@@ -423,6 +425,19 @@ fun SettingsScreen(
                 onDeleteInputProfile()
             },
             onDismiss = { showDeleteProfileConfirm = false },
+        )
+    }
+    pendingRedownloadCore?.let { (coreName, soName) ->
+        ConfirmDialog(
+            title = "Re-download Core?",
+            message = "Download the latest '$soName' from Libretro Buildbot into RomM-Sync/cores/?",
+            confirmText = "Re-download",
+            destructive = false,
+            onConfirm = {
+                pendingRedownloadCore = null
+                onDownloadAndroidCore(coreName)
+            },
+            onDismiss = { pendingRedownloadCore = null },
         )
     }
     if (showLogout) {
@@ -775,164 +790,176 @@ fun SettingsScreen(
                     }
                     if (biosOverview.emulators.isNotEmpty()) {
                         items(biosOverview.emulators, key = { it.coreName }) { emu ->
-                            val isExpanded = expandedEmulatorCore == emu.coreName
+                            val isExpanded = expandedEmulatorCores.contains(emu.coreName)
                             val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
-                            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    // Row 1: Compact name + platform pills + overall readiness badge
+                            Card(
+                                modifier = Modifier.fillMaxWidth().animateContentSize(),
+                                colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    // Collapsed header: arrow + Platform badge(s) + Overall status badge
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedEmulatorCores = if (isExpanded) {
+                                                    expandedEmulatorCores - emu.coreName
+                                                } else {
+                                                    expandedEmulatorCores + emu.coreName
+                                                }
+                                            }
+                                            .padding(vertical = 2.dp),
                                     ) {
-                                        val shortName = shortEmuTitle(emu.displayName.ifBlank { emu.coreName })
                                         Text(
-                                            shortName,
-                                            color = RommColors.TextPrimary,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            if (isExpanded) "▾" else "▸",
+                                            color = RommColors.Primary,
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
+                                            style = MaterialTheme.typography.titleSmall,
                                         )
-                                        emu.platforms.take(3).forEach { pName ->
-                                            PlatformBadgePill(pName.uppercase(), platformName = pName)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            if (emu.platforms.isNotEmpty()) {
+                                                emu.platforms.forEach { pName ->
+                                                    PlatformBadgePill(pName.uppercase(), platformName = pName)
+                                                }
+                                            } else {
+                                                Text(
+                                                    emu.displayName.ifBlank { emu.coreName },
+                                                    color = RommColors.TextPrimary,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
-                                        Spacer(Modifier.weight(1f))
                                         SyncBadgePill(emu.overallStatus.ifBlank { "PARTIAL" })
                                     }
-                                    // Row 2: Slim CORE row
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
-                                    ) {
-                                        Text("CORE", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        SyncBadgePill(
-                                            when {
-                                                emu.inRetroArch -> "IN RETROARCH"
-                                                emu.downloaded -> "DOWNLOADED"
-                                                else -> "MISSING"
-                                            }
-                                        )
-                                        OutlinedButton(
-                                            onClick = { onDownloadAndroidCore(emu.coreName) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                            modifier = Modifier.height(26.dp),
+
+                                    // Expanded body: direct Core (.so) & BIOS file rows (no redundant CORE/BIOS headers)
+                                    if (isExpanded) {
+                                        val coreLabel = when {
+                                            emu.inRetroArch -> "READY"
+                                            emu.downloaded -> "DOWNLOADED"
+                                            else -> "MISSING"
+                                        }
+                                        val soTitle = emu.soFileName.ifBlank { emu.coreName }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
                                         ) {
-                                            Text(
-                                                if (emu.downloaded) "Re-download" else "Download",
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                softWrap = false,
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    soTitle,
+                                                    color = RommColors.TextPrimary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (emu.localVersion.isNotBlank()) {
+                                                    Text(
+                                                        "Version: ${emu.localVersion}",
+                                                        color = RommColors.TextMuted,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                }
+                                            }
+                                            SyncBadgePill(
+                                                coreLabel,
+                                                modifier = Modifier.clickable {
+                                                    if (emu.inRetroArch || emu.downloaded) {
+                                                        pendingRedownloadCore = emu.coreName to soTitle
+                                                    } else {
+                                                        onDownloadAndroidCore(emu.coreName)
+                                                    }
+                                                },
                                             )
                                         }
-                                    }
-                                    // Row 3: Slim BIOS row (Upload always shown when platform has games on RomM)
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
-                                    ) {
-                                        Text("BIOS", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        SyncBadgePill(emu.biosStatus.ifBlank { "MISSING" })
-                                        if (emu.biosRequired || emu.allowBiosUpload) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    pendingBiosUploadPlatformId = emu.primaryPlatformId
-                                                    biosAllowCustom = !emu.biosRequired
-                                                    showBiosUploadOptions = true
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                                modifier = Modifier.height(26.dp),
+
+                                        emu.biosEntries.forEach { b ->
+                                            val raw = rawByName[b.fileName.lowercase()].orEmpty()
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                                             ) {
-                                                Text("Upload", fontSize = 11.sp, maxLines = 1, softWrap = false)
-                                            }
-                                        }
-                                    }
-                                    run {
-                                        val detailsLabel = if (emu.biosRequired) {
-                                            "Expected Core & BIOS (${emu.biosReadyCount}/${emu.biosTotalCount} BIOS)"
-                                        } else {
-                                            "Core Details"
-                                        }
-                                        Text(
-                                            (if (isExpanded) "▾ " else "▸ ") + detailsLabel,
-                                            color = RommColors.Primary,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.clickable {
-                                                expandedEmulatorCore = if (isExpanded) null else emu.coreName
-                                            },
-                                        )
-                                        if (isExpanded) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        b.fileName,
+                                                        color = RommColors.TextPrimary,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    val meta = buildList {
+                                                        if (b.localSize > 0) add(formatSizeBytes(b.localSize))
+                                                        if (b.localVerified) add("Verified")
+                                                        else if (b.hasLocal && b.isKnownBios) add("Unverified")
+                                                        if (b.localCrc.isNotBlank()) add("CRC ${b.localCrc}")
+                                                    }.joinToString(" · ")
+                                                    if (meta.isNotBlank()) {
                                                         Text(
-                                                            emu.soFileName.ifBlank { emu.coreName },
-                                                            color = RommColors.TextPrimary,
-                                                            style = MaterialTheme.typography.labelMedium,
+                                                            meta,
+                                                            color = RommColors.TextMuted,
+                                                            style = MaterialTheme.typography.labelSmall,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
-                                                        if (emu.localVersion.isNotBlank()) {
-                                                            Text("Version: ${emu.localVersion}", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
-                                                        }
                                                     }
-                                                    SyncBadgePill(if (emu.inRetroArch) "IN RETROARCH" else if (emu.downloaded) "DOWNLOADED" else "MISSING")
                                                 }
-                                                emu.biosEntries.forEach { b ->
-                                                    val raw = rawByName[b.fileName.lowercase()].orEmpty()
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(b.fileName, color = RommColors.TextPrimary, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            val meta = buildList {
-                                                                if (b.localSize > 0) add(formatSizeBytes(b.localSize))
-                                                                if (b.localVerified) add("Verified")
-                                                                else if (b.hasLocal && b.isKnownBios) add("Unverified")
-                                                                if (b.localCrc.isNotBlank()) add("CRC ${b.localCrc}")
-                                                            }.joinToString(" · ")
-                                                            if (meta.isNotBlank()) {
-                                                                Text(meta, color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (raw.isNotBlank() && b.hasServer && b.hasLocal) {
+                                                    OutlinedButton(
+                                                        onClick = { onSyncSingleBios(raw) },
+                                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(24.dp),
+                                                    ) { Text("Pull", fontSize = 10.sp, maxLines = 1) }
+                                                }
+                                                if (raw.isNotBlank() && b.hasLocal) {
+                                                    OutlinedButton(
+                                                        onClick = { onUploadSingleBios(raw) },
+                                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(24.dp),
+                                                    ) { Text("Push", fontSize = 10.sp, maxLines = 1) }
+                                                    OutlinedButton(
+                                                        onClick = { onDeleteLocalBios(raw) },
+                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
+                                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(24.dp),
+                                                    ) { Text("Del", fontSize = 10.sp, maxLines = 1) }
+                                                }
+                                                SyncBadgePill(
+                                                    b.status,
+                                                    modifier = Modifier.clickable {
+                                                        when {
+                                                            b.status.equals("MISSING", ignoreCase = true) -> {
+                                                                pendingBiosUploadPlatformId = emu.primaryPlatformId
+                                                                biosAllowCustom = !emu.biosRequired
+                                                                showBiosUploadOptions = true
+                                                            }
+                                                            b.status.equals("SERVER ONLY", ignoreCase = true) && raw.isNotBlank() -> {
+                                                                onSyncSingleBios(raw)
+                                                            }
+                                                            b.status.equals("LOCAL ONLY", ignoreCase = true) && raw.isNotBlank() -> {
+                                                                onUploadSingleBios(raw)
                                                             }
                                                         }
-                                                        SyncBadgePill(b.status)
-                                                        if (raw.isNotBlank() && b.hasServer) {
-                                                            OutlinedButton(
-                                                                onClick = { onSyncSingleBios(raw) },
-                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                                modifier = Modifier.heightIn(min = 28.dp),
-                                                            ) { Text("Pull", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                                                        }
-                                                        if (raw.isNotBlank() && b.hasLocal) {
-                                                            OutlinedButton(
-                                                                onClick = { onUploadSingleBios(raw) },
-                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                                modifier = Modifier.heightIn(min = 28.dp),
-                                                            ) { Text("Push", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                                                            OutlinedButton(
-                                                                onClick = { onDeleteLocalBios(raw) },
-                                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
-                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                                modifier = Modifier.heightIn(min = 28.dp),
-                                                            ) { Text("Del", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-                                                        }
-                                                    }
-                                                }
+                                                    },
+                                                )
                                             }
                                         }
                                     }
