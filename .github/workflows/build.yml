@@ -6,6 +6,10 @@ on:
     tags: [ "v*" ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   handhelds:
@@ -31,8 +35,10 @@ jobs:
           UPDATE_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.2"; fi
-          APP_VERSION="$VER" make package-handhelds
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then
+            VER="$(sed -n 's/.*AppVersion = "\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"
+          fi
+          APP_VERSION="${VER:-0.0.0}" make package-handhelds
 
       - name: Upload handheld artifacts
         uses: actions/upload-artifact@v4
@@ -61,21 +67,35 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK & gomobile
+      - name: Setup Android SDK, NDK & gomobile
         run: |
-          sdkmanager "ndk;28.2.13676358"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "ndk;28.2.13676358"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
           go install golang.org/x/mobile/cmd/gomobile@latest
           gomobile init
 
-      - name: Build Android core & APK
+      - name: Build Android core & APK (CI verification only)
         env:
           UPDATE_REPO: ${{ github.repository }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then VER="0.7.2"; fi
-          APP_VERSION="$VER" make build-android-core
+          if ! echo "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+'; then
+            VER="$(sed -n 's/.*AppVersion = "\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"
+          fi
+          APP_VERSION="${VER:-0.0.0}" make build-android-core
           cd android && ./gradlew testDebugUnitTest assembleDebug
           mkdir -p ../dist && cp app/build/outputs/apk/debug/app-debug.apk ../dist/romm-sync-android.apk
 
@@ -85,40 +105,6 @@ jobs:
           name: RomM-Sync-android
           path: dist/romm-sync-android.apk
 
-  release:
-    needs: [ handhelds, android ]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p dist
-          find artifacts -type f -exec cp {} dist/ \;
-          cd dist
-          sha256sum \
-            romm-sync-android.apk \
-            RomM-Sync-ROCKNIX-aarch64.zip \
-            RomM-Sync-Knulli-aarch64.zip \
-            RomM-Sync-ArkOS-aarch64.zip \
-            RomM-Sync-muOS-aarch64.muxapp \
-            RomM-Sync-NextUI-aarch64.pak.zip \
-            RomM-Sync-Anbernic-aarch64.zip \
-            RomM-Sync-Onion-armv7.zip > SHA256SUMS.txt
-          gh release create "${GITHUB_REF_NAME}" \
-            romm-sync-android.apk \
-            RomM-Sync-ROCKNIX-aarch64.zip \
-            RomM-Sync-Knulli-aarch64.zip \
-            RomM-Sync-ArkOS-aarch64.zip \
-            RomM-Sync-muOS-aarch64.muxapp \
-            RomM-Sync-NextUI-aarch64.pak.zip \
-            RomM-Sync-Anbernic-aarch64.zip \
-            RomM-Sync-Onion-armv7.zip \
-            SHA256SUMS.txt \
-            --title "RomM-Sync ${GITHUB_REF_NAME}" \
-            --generate-notes
+  # Releases are published locally with the maintainer's persistent signing keystore so
+  # existing Android installs update cleanly without signature mismatch. This CI workflow
+  # verifies builds and unit tests only on push/PR/tag.
