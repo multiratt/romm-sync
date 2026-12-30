@@ -151,6 +151,7 @@ type App struct {
 
 	// Shared modals
 	deleteModal   *deleteRomModal
+	romFileModal  *romFileModalState
 	compatModal   *compatLaunchModal
 	stateErrModal *stateErrModalState
 	updateModal   *updateModalState
@@ -979,6 +980,10 @@ func (a *App) handleAction(act Action) {
 		a.handleDeleteRomModal(act)
 		return
 	}
+	if a.romFileModal != nil {
+		a.handleRomFileModal(act)
+		return
+	}
 	switch a.screen {
 	case ScreenSetup:
 		a.handleSetup(act)
@@ -1251,6 +1256,9 @@ func (a *App) render() {
 
 	if a.deleteModal != nil {
 		a.renderDeleteRomModal(c)
+	}
+	if a.romFileModal != nil {
+		a.renderRomFileModal(c)
 	}
 	if a.compatModal != nil {
 		a.renderCompatModal(c)

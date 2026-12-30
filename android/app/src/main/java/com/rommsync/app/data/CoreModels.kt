@@ -113,6 +113,24 @@ data class RomSummaryDTO(
 )
 
 @Serializable
+data class RomFileDTO(
+    val id: Int = 0,
+    @SerialName("file_name") val fileName: String = "",
+    @SerialName("file_path") val filePath: String = "",
+    @SerialName("file_size_bytes") val fileSizeBytes: Long = 0,
+    @SerialName("is_local") val isLocal: Boolean = false,
+    @SerialName("local_path") val localPath: String = "",
+)
+
+@Serializable
+data class LocalRomFileDTO(
+    val path: String = "",
+    @SerialName("file_name") val fileName: String = "",
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+    @SerialName("is_active") val isActive: Boolean = false,
+)
+
+@Serializable
 data class RomDetailDTO(
     val id: Int = 0,
     @SerialName("platform_id") val platformId: Int = 0,
@@ -140,6 +158,9 @@ data class RomDetailDTO(
     @SerialName("checked_online") val checkedOnline: Boolean = false,
     @SerialName("local_state_count") val localStateCount: Int = 0,
     @SerialName("server_state_count") val serverStateCount: Int = 0,
+    @SerialName("multi_file") val multiFile: Boolean = false,
+    val files: List<RomFileDTO> = emptyList(),
+    @SerialName("local_files") val localFiles: List<LocalRomFileDTO> = emptyList(),
 )
 
 @Serializable

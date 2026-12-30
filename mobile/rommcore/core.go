@@ -751,7 +751,67 @@ func (e *Engine) GetRomDetailJSON(romID int) (string, error) {
 		dto.LocalPath = lr.LocalPath
 		dto.RomStem = lr.RomStem
 	}
+	dto.MultiFile = rom.MultiFile
+	localFiles := e.dl.ListLocalRomFiles(pdir, *rom, lr)
+	localByName := map[string]string{}
+	for _, lf := range localFiles {
+		localByName[strings.ToLower(lf.FileName)] = lf.Path
+		dto.LocalFiles = append(dto.LocalFiles, LocalRomFileDTO{
+			Path:      lf.Path,
+			FileName:  lf.FileName,
+			SizeBytes: lf.SizeBytes,
+			IsActive:  lf.IsActive,
+		})
+	}
+	for _, f := range rom.Files {
+		lp, ok := localByName[strings.ToLower(filepath.Base(f.FileName))]
+		dto.Files = append(dto.Files, RomFileDTO{
+			ID:            f.ID,
+			FileName:      f.FileName,
+			FilePath:      f.FilePath,
+			FileSizeBytes: f.FileSizeBytes,
+			IsLocal:       ok,
+			LocalPath:     lp,
+		})
+	}
 	return marshalJSON(dto)
+}
+
+func (e *Engine) RefreshRomDetailJSON(romID int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := e.dl.RefreshRomMetadata(ctx, romID); err != nil {
+		return "", err
+	}
+	return e.GetRomDetailJSON(romID)
+}
+
+func (e *Engine) SetActiveLocalRomFile(romID int, filePath string) error {
+	rom, err := e.store.GetRom(romID)
+	if err != nil || rom == nil {
+		return fmt.Errorf("rom %d not found", romID)
+	}
+	plat, _ := e.store.GetPlatformByID(rom.PlatformID)
+	fsSlug := ""
+	if plat != nil {
+		fsSlug = plat.FSSlug
+	}
+	pdir := emu.ResolvePlatformDir(rom.PlatformSlug, fsSlug, e.cfg.PlatformOverrides)
+	return e.dl.SetActiveLocalRomFile(romID, pdir, filePath)
+}
+
+func (e *Engine) DeleteLocalRomFile(romID int, filePath string) error {
+	rom, err := e.store.GetRom(romID)
+	if err != nil || rom == nil {
+		return fmt.Errorf("rom %d not found", romID)
+	}
+	plat, _ := e.store.GetPlatformByID(rom.PlatformID)
+	fsSlug := ""
+	if plat != nil {
+		fsSlug = plat.FSSlug
+	}
+	pdir := emu.ResolvePlatformDir(rom.PlatformSlug, fsSlug, e.cfg.PlatformOverrides)
+	return e.dl.DeleteSingleLocalRomFile(romID, pdir, filePath)
 }
 
 func formatMetaLine(name string, ts time.Time, device string) string {
@@ -862,6 +922,10 @@ func (e *Engine) EnsureCoverPath(romID int) (string, error) {
 }
 
 func (e *Engine) DownloadRom(romID int, listener ProgressListener) (string, error) {
+	return e.DownloadRomFile(romID, 0, false, false, listener)
+}
+
+func (e *Engine) DownloadRomFile(romID int, fileID int, downloadAll bool, replaceExisting bool, listener ProgressListener) (string, error) {
 	rom, err := e.store.GetRom(romID)
 	if err != nil || rom == nil {
 		return "", fmt.Errorf("rom %d not found", romID)
@@ -887,7 +951,12 @@ func (e *Engine) DownloadRom(romID int, listener ProgressListener) (string, erro
 		cancel()
 	}()
 
-	res, err := e.dl.DownloadRom(ctx, *rom, pdir, func(p downloader.StageProgress) {
+	opts := downloader.RomDownloadOptions{
+		SelectedFileID:  fileID,
+		DownloadAll:     downloadAll,
+		ReplaceExisting: replaceExisting,
+	}
+	res, err := e.dl.DownloadRomWithOptions(ctx, *rom, pdir, opts, func(p downloader.StageProgress) {
 		if listener != nil {
 			cur := int64(0)
 			tot := int64(1000)

@@ -416,8 +416,17 @@ func (c *Client) downloadToFile(ctx context.Context, rawURL, destPath string, re
 
 func (c *Client) downloadToFileOpts(ctx context.Context, rawURL, destPath string, resume, sendAuth bool, progress ProgressFunc) (int64, error) {
 	var written int64
+	useResume := resume
 	attempt := func() error {
-		n, err := c.downloadToFileOnce(ctx, rawURL, destPath, resume, sendAuth, progress)
+		n, err := c.downloadToFileOnce(ctx, rawURL, destPath, useResume, sendAuth, progress)
+		if err != nil && useResume {
+			var se *StatusError
+			if errors.As(err, &se) && se.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+				_ = os.Remove(destPath + ".part")
+				useResume = false
+				n, err = c.downloadToFileOnce(ctx, rawURL, destPath, false, sendAuth, progress)
+			}
+		}
 		written = n
 		return err
 	}
@@ -489,13 +498,8 @@ func (c *Client) downloadToFileOnce(ctx context.Context, rawURL, destPath string
 		}
 		total = resp.ContentLength
 	case http.StatusRequestedRangeNotSatisfiable:
-		if existing > 0 {
-			if err := os.Rename(partPath, destPath); err != nil {
-				return 0, err
-			}
-			return existing, nil
-		}
-		return 0, &StatusError{StatusCode: resp.StatusCode}
+		// Never blindly promote a stale .part file to destPath — let caller wipe .part and retry cleanly.
+		return 0, &StatusError{StatusCode: resp.StatusCode, Body: "stale partial download range mismatch"}
 	default:
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return 0, &StatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
@@ -529,6 +533,10 @@ func (c *Client) downloadToFileOnce(ctx context.Context, rawURL, destPath string
 	_ = out.Sync()
 	if err := out.Close(); err != nil {
 		return written, err
+	}
+	if fi, sErr := os.Stat(destPath); sErr == nil && fi.IsDir() {
+		_ = os.Remove(partPath)
+		return written, fmt.Errorf("destination %q is an existing directory", destPath)
 	}
 	if err := os.Rename(partPath, destPath); err != nil {
 		return written, err

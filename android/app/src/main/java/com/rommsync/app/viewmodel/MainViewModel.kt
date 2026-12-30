@@ -528,7 +528,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadAndOptionallyLaunch(romId: Int, romName: String, launchAfter: Boolean = false) {
+    fun downloadAndOptionallyLaunch(
+        romId: Int,
+        romName: String,
+        launchAfter: Boolean = false,
+        fileId: Int = 0,
+        downloadAll: Boolean = false,
+        replaceExisting: Boolean = false,
+    ) {
         if (downloadJob?.isActive == true) {
             _state.update { it.copy(snackbarMessage = "Another download is already in progress") }
             return
@@ -538,7 +545,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(downloadProgress = DownloadProgressState(romId, romName, "Starting...", 0f, "Preparing download"))
             }
             runCatching {
-                RommCoreRepository.downloadRom(romId) { stage, frac, detail ->
+                RommCoreRepository.downloadRomFile(romId, fileId, downloadAll, replaceExisting) { stage, frac, detail ->
                     _state.update {
                         it.copy(downloadProgress = DownloadProgressState(romId, romName, stage, frac, detail))
                     }
@@ -558,6 +565,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         snackbarMessage = if (err.message?.contains("cancel", true) == true) "Download cancelled" else "Download failed: ${err.message}",
                     )
                 }
+            }
+        }
+    }
+
+    fun refreshRomFiles(romId: Int) {
+        viewModelScope.launch {
+            _state.update { it.copy(busyMessage = "Refreshing ROM file list...") }
+            runCatching {
+                val refreshed = RommCoreRepository.refreshRomDetail(romId)
+                val cnt = if (refreshed.files.isNotEmpty()) refreshed.files.size else if (refreshed.fsName.isNotBlank()) 1 else 0
+                _state.update {
+                    it.copy(
+                        busyMessage = null,
+                        activeDetail = if (it.activeDetail?.id == romId) refreshed else it.activeDetail,
+                        snackbarMessage = "Updated: $cnt file(s) on server",
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Refresh failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun playSelectedLocalFile(romId: Int, filePath: String) {
+        viewModelScope.launch {
+            runCatching {
+                RommCoreRepository.setActiveLocalRomFile(romId, filePath)
+                openGameDetail(romId, pushRoute = false)
+                launchGame(romId)
+            }.onFailure { err ->
+                _state.update { it.copy(snackbarMessage = "Failed to select file: ${err.message}") }
+            }
+        }
+    }
+
+    fun deleteLocalRomFile(romId: Int, filePath: String) {
+        viewModelScope.launch {
+            runCatching {
+                RommCoreRepository.deleteLocalRomFile(romId, filePath)
+                refreshLists()
+                openGameDetail(romId, pushRoute = false)
+                _state.update { it.copy(snackbarMessage = "Deleted local ROM file (saves kept)") }
+            }.onFailure { err ->
+                _state.update { it.copy(snackbarMessage = "Delete failed: ${err.message}") }
             }
         }
     }

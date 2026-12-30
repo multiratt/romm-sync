@@ -42,6 +42,20 @@ type Downloader struct {
 	opts   Options
 }
 
+type RomDownloadOptions struct {
+	SelectedFileID   int
+	SelectedFileName string
+	DownloadAll      bool
+	ReplaceExisting  bool
+}
+
+type LocalRomFileInfo struct {
+	Path      string
+	FileName  string
+	SizeBytes int64
+	IsActive  bool
+}
+
 type Result struct {
 	LocalPath   string
 	PlatformDir string
@@ -73,16 +87,317 @@ func FreeDiskBytes(path string) (uint64, error) {
 	return stat.Bavail * uint64(stat.Bsize), nil
 }
 
+// RefreshRomMetadata fetches the latest server metadata (including files list) for a single ROM
+// and persists it into SQLite, clearing stale deleted file entries.
+func (d *Downloader) RefreshRomMetadata(ctx context.Context, romID int) (*store.Rom, error) {
+	if d.client == nil {
+		return nil, fmt.Errorf("offline: cannot refresh ROM #%d", romID)
+	}
+	var existing store.Rom
+	if d.store != nil {
+		if cur, err := d.store.GetRom(romID); err == nil && cur != nil {
+			existing = *cur
+		}
+	}
+	fresh, err := d.client.GetRom(ctx, romID)
+	if err != nil {
+		if romm.IsNotFound(err) && strings.Contains(err.Error(), "{") {
+			return nil, fmt.Errorf("ROM #%d no longer exists on RomM server — run Refresh Catalog", romID)
+		}
+		return nil, err
+	}
+	if fresh == nil {
+		return nil, fmt.Errorf("ROM #%d returned empty metadata", romID)
+	}
+	existing.ID = fresh.ID
+	if fresh.PlatformID > 0 {
+		existing.PlatformID = fresh.PlatformID
+	}
+	if fresh.PlatformSlug != "" {
+		existing.PlatformSlug = fresh.PlatformSlug
+	}
+	if n := fresh.EffectiveName(); n != "" {
+		existing.Name = n
+	}
+	if fresh.FSName != "" {
+		existing.FSName = fresh.FSName
+	}
+	if fresh.FSNameNoExt != "" {
+		existing.FSNameNoExt = fresh.FSNameNoExt
+	}
+	existing.FSSizeBytes = fresh.FSSizeBytes
+	if cov := fresh.BestCover(); cov != "" {
+		existing.CoverURL = cov
+	}
+	if fresh.Summary != "" {
+		existing.Summary = fresh.Summary
+	}
+	if fresh.UpdatedAt != "" {
+		existing.UpdatedAt = fresh.UpdatedAt
+	}
+	existing.MultiFile = fresh.HasMultipleFiles
+	// Always overwrite Files slice so deleted server files are cleared immediately.
+	files := make([]store.RomFileInfo, 0, len(fresh.Files))
+	for _, f := range fresh.Files {
+		files = append(files, store.RomFileInfo{
+			ID:            f.ID,
+			FileName:      f.FileName,
+			FilePath:      f.FilePath,
+			FileSizeBytes: f.FileSizeBytes,
+		})
+	}
+	existing.Files = files
+	if d.store != nil {
+		_ = d.store.UpsertRoms([]store.Rom{existing})
+	}
+	return &existing, nil
+}
+
+func isPlayableRomExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".pbp", ".chd", ".iso", ".bin", ".cue", ".m3u", ".cso", ".rvz", ".7z", ".zip",
+		".gb", ".gbc", ".gba", ".nes", ".fds", ".sfc", ".smc", ".n64", ".z64", ".v64",
+		".md", ".gen", ".smd", ".sms", ".gg", ".sg", ".pce", ".nds", ".3ds", ".gdi", ".cdi",
+		".psp", ".ngp", ".ngc", ".ws", ".wsc", ".a26", ".a52", ".a78", ".lnx", ".jag", ".32x":
+		return true
+	default:
+		return false
+	}
+}
+
+func isDirPath(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+func (d *Downloader) ListLocalRomFiles(platformDir string, r store.Rom, lr *store.LocalRom) []LocalRomFileInfo {
+	platDir := d.opts.Paths.PlatformRomDir(platformDir)
+	seen := map[string]bool{}
+	var out []LocalRomFileInfo
+	activePath := ""
+	if lr != nil && lr.LocalPath != "" {
+		activePath = filepath.Clean(lr.LocalPath)
+	}
+	add := func(p string) {
+		cp := filepath.Clean(p)
+		if seen[cp] {
+			return
+		}
+		fi, err := os.Stat(cp)
+		if err != nil || fi.IsDir() {
+			return
+		}
+		seen[cp] = true
+		out = append(out, LocalRomFileInfo{
+			Path:      cp,
+			FileName:  filepath.Base(cp),
+			SizeBytes: fi.Size(),
+			IsActive:  activePath != "" && cp == activePath,
+		})
+	}
+	if activePath != "" {
+		add(activePath)
+	}
+	// Match known server filenames directly in platDir and in folder matching FSName / FSNameNoExt.
+	candDirs := []string{platDir}
+	for _, folderName := range []string{r.FSName, r.FSNameNoExt} {
+		if folderName == "" {
+			continue
+		}
+		sub := filepath.Join(platDir, sanitizeFileName(folderName))
+		if isDirPath(sub) {
+			candDirs = append(candDirs, sub)
+			if entries, err := os.ReadDir(sub); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() && isPlayableRomExt(e.Name()) {
+						add(filepath.Join(sub, e.Name()))
+					}
+				}
+			}
+		}
+	}
+	for _, f := range r.Files {
+		fn := sanitizeFileName(f.FileName)
+		if fn == "" {
+			continue
+		}
+		for _, dir := range candDirs {
+			add(filepath.Join(dir, fn))
+		}
+	}
+	if r.FSName != "" && filepath.Ext(r.FSName) != "" {
+		for _, dir := range candDirs {
+			add(filepath.Join(dir, sanitizeFileName(r.FSName)))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsActive != out[j].IsActive {
+			return out[i].IsActive
+		}
+		return strings.ToLower(out[i].FileName) < strings.ToLower(out[j].FileName)
+	})
+	return out
+}
+
+func (d *Downloader) SetActiveLocalRomFile(romID int, platformDir, filePath string) error {
+	clean := filepath.Clean(filePath)
+	if _, err := os.Stat(clean); err != nil {
+		return err
+	}
+	lr := store.LocalRom{
+		RomID:       romID,
+		PlatformDir: platformDir,
+		LocalPath:   clean,
+		RomStem:     stemOf(filepath.Base(clean)),
+	}
+	if existing, err := d.store.GetLocalRom(romID); err == nil && existing != nil {
+		lr.CoreOverride = existing.CoreOverride
+		lr.SaveSlot = existing.SaveSlot
+		lr.LastPlayedAt = existing.LastPlayedAt
+		lr.DownloadedAt = existing.DownloadedAt
+	}
+	return d.store.UpsertLocalRom(lr)
+}
+
+// DeleteSingleLocalRomFile deletes one ROM file on disk without touching saves/states/server copies.
+func (d *Downloader) DeleteSingleLocalRomFile(romID int, platformDir, filePath string) error {
+	clean := filepath.Clean(filePath)
+	platDir := d.opts.Paths.PlatformRomDir(platformDir)
+	ext := strings.ToLower(filepath.Ext(clean))
+	if ext == ".m3u" {
+		_ = os.RemoveAll(filepath.Join(platDir, stemOf(filepath.Base(clean))))
+	}
+	if err := os.Remove(clean); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	_ = os.Remove(clean + ".part")
+	if !d.opts.SkipGamelist {
+		rel, err := filepath.Rel(platDir, clean)
+		if err != nil {
+			rel = filepath.Base(clean)
+		}
+		_ = rocknix.RemoveGamelistEntry(d.opts.Paths.PlatformGamelistPath(platformDir), rel)
+	}
+	r, _ := d.store.GetRom(romID)
+	var romVal store.Rom
+	if r != nil {
+		romVal = *r
+	}
+	lr, _ := d.store.GetLocalRom(romID)
+	remaining := d.ListLocalRomFiles(platformDir, romVal, nil)
+	if len(remaining) == 0 {
+		return d.store.DeleteLocalRom(romID)
+	}
+	if lr != nil && filepath.Clean(lr.LocalPath) == clean {
+		return d.SetActiveLocalRomFile(romID, platformDir, remaining[0].Path)
+	}
+	return nil
+}
+
 func (d *Downloader) DownloadRom(ctx context.Context, r store.Rom, platformDir string, onProgress func(StageProgress)) (*Result, error) {
+	return d.DownloadRomWithOptions(ctx, r, platformDir, RomDownloadOptions{}, onProgress)
+}
+
+func (d *Downloader) DownloadRomWithOptions(ctx context.Context, r store.Rom, platformDir string, opts RomDownloadOptions, onProgress func(StageProgress)) (*Result, error) {
 	platDir := d.opts.Paths.PlatformRomDir(platformDir)
 	if err := os.MkdirAll(platDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", platDir, err)
 	}
 
-	if r.FSSizeBytes > 0 {
+	// Capture previous local files before refreshing/downloading so ReplaceExisting only removes old files after success.
+	var prevLocalFiles []string
+	var prevLocalRom *store.LocalRom
+	if d.store != nil {
+		prevLocalRom, _ = d.store.GetLocalRom(r.ID)
+		if opts.ReplaceExisting {
+			for _, lf := range d.ListLocalRomFiles(platformDir, r, prevLocalRom) {
+				prevLocalFiles = append(prevLocalFiles, lf.Path)
+			}
+		}
+	}
+
+	// Best-effort refresh latest server ROM metadata before downloading so renamed/re-scanned
+	// filenames or multi-file lists don't trigger stale HTTP 404 or folder-name collisions.
+	if onProgress != nil {
+		onProgress(StageProgress{Stage: 1, TotalStages: 4, Title: "[1/4] Checking server file...", Detail: r.Name, Fraction: 0})
+	}
+	gctx, gcancel := context.WithTimeout(ctx, 10*time.Second)
+	fresh, fErr := d.RefreshRomMetadata(gctx, r.ID)
+	gcancel()
+	if fErr == nil && fresh != nil {
+		r = *fresh
+	} else if fErr != nil && strings.Contains(fErr.Error(), "no longer exists on RomM server") {
+		return nil, fErr
+	}
+
+	var selected *store.RomFileInfo
+	if opts.SelectedFileID > 0 {
+		for i := range r.Files {
+			if r.Files[i].ID == opts.SelectedFileID {
+				selected = &r.Files[i]
+				break
+			}
+		}
+	} else if opts.SelectedFileName != "" {
+		for i := range r.Files {
+			if strings.EqualFold(r.Files[i].FileName, opts.SelectedFileName) {
+				selected = &r.Files[i]
+				break
+			}
+		}
+	}
+
+	var fileIDs []int
+	var downloadName string
+	var needBytes int64
+	if selected != nil {
+		downloadName = selected.FileName
+		needBytes = selected.FileSizeBytes
+		// Download single selected file directly (do not zip it with sibling files).
+		// If direct filename returns 404 below, we retry with file_ids=[selected.ID].
+	} else if opts.DownloadAll || (r.MultiFile && len(r.Files) > 1) {
+		downloadName = r.FSName
+		if downloadName == "" && len(r.Files) > 0 {
+			downloadName = r.Files[0].FileName
+		}
+		for _, f := range r.Files {
+			if f.ID > 0 {
+				fileIDs = append(fileIDs, f.ID)
+			}
+			needBytes += f.FileSizeBytes
+		}
+		if !strings.HasSuffix(strings.ToLower(downloadName), ".zip") {
+			stem := r.FSNameNoExt
+			if stem == "" {
+				stem = stemOf(downloadName)
+			}
+			downloadName = stem + ".zip"
+		}
+	} else {
+		// Single-file download: ALWAYS prefer actual file_name from r.Files[0] when available so
+		// folder-style fs_name (e.g. "Resident Evil 3 - Nemesis (USA)") never collides with a directory.
+		if len(r.Files) == 1 && r.Files[0].FileName != "" {
+			downloadName = r.Files[0].FileName
+			needBytes = r.Files[0].FileSizeBytes
+		} else if len(r.Files) > 0 && (r.FSName == "" || filepath.Ext(r.FSName) == "" || isDirPath(filepath.Join(platDir, sanitizeFileName(r.FSName)))) {
+			downloadName = r.Files[0].FileName
+			needBytes = r.Files[0].FileSizeBytes
+		} else {
+			downloadName = r.FSName
+			needBytes = r.FSSizeBytes
+		}
+	}
+	if downloadName == "" {
+		return nil, fmt.Errorf("ROM #%d (%s) has no downloadable filename — tap Refresh ROM Files", r.ID, r.Name)
+	}
+	if needBytes <= 0 {
+		needBytes = r.FSSizeBytes
+	}
+
+	if needBytes > 0 {
 		if free, err := FreeDiskBytes(platDir); err == nil {
-			need := uint64(r.FSSizeBytes)
-			if d.opts.ExtractArchives && !rocknix.KeepArchive(platformDir) {
+			need := uint64(needBytes)
+			if d.opts.ExtractArchives && !rocknix.KeepArchive(platformDir) && (strings.HasSuffix(strings.ToLower(downloadName), ".zip") || strings.HasSuffix(strings.ToLower(downloadName), ".7z")) {
 				need = need * 2
 			}
 			if free < need {
@@ -91,72 +406,10 @@ func (d *Downloader) DownloadRom(ctx context.Context, r store.Rom, platformDir s
 		}
 	}
 
-	// Best-effort refresh latest server ROM metadata before downloading so renamed/re-scanned
-	// filenames or multi-file lists don't trigger stale HTTP 404 errors.
-	if onProgress != nil {
-		onProgress(StageProgress{Stage: 1, TotalStages: 4, Title: "[1/4] Checking server file...", Detail: r.Name, Fraction: 0})
-	}
-	gctx, gcancel := context.WithTimeout(ctx, 10*time.Second)
-	fresh, fErr := d.client.GetRom(gctx, r.ID)
-	gcancel()
-	if fErr == nil && fresh != nil {
-		if n := fresh.EffectiveName(); n != "" {
-			r.Name = n
-		}
-		if fresh.FSName != "" {
-			r.FSName = fresh.FSName
-		}
-		if fresh.FSNameNoExt != "" {
-			r.FSNameNoExt = fresh.FSNameNoExt
-		}
-		if fresh.FSSizeBytes > 0 {
-			r.FSSizeBytes = fresh.FSSizeBytes
-		}
-		if cov := fresh.BestCover(); cov != "" {
-			r.CoverURL = cov
-		}
-		r.MultiFile = fresh.HasMultipleFiles
-		if len(fresh.Files) > 0 {
-			files := make([]store.RomFileInfo, 0, len(fresh.Files))
-			for _, f := range fresh.Files {
-				files = append(files, store.RomFileInfo{
-					ID:            f.ID,
-					FileName:      f.FileName,
-					FilePath:      f.FilePath,
-					FileSizeBytes: f.FileSizeBytes,
-				})
-			}
-			r.Files = files
-		}
-		if d.store != nil {
-			_ = d.store.UpsertRoms([]store.Rom{r})
-		}
-	} else if romm.IsNotFound(fErr) && strings.Contains(fErr.Error(), "{") {
-		return nil, fmt.Errorf("ROM #%d (%s) no longer exists on RomM server — tap Sync to refresh your library", r.ID, r.Name)
-	}
-
-	fileName := r.FSName
-	if fileName == "" && len(r.Files) > 0 {
-		fileName = r.Files[0].FileName
-	}
-	if fileName == "" {
-		return nil, fmt.Errorf("rom %d has no filename", r.ID)
-	}
-
-	var fileIDs []int
-	downloadName := fileName
-	if r.MultiFile && len(r.Files) > 1 {
-		for _, f := range r.Files {
-			if f.ID > 0 {
-				fileIDs = append(fileIDs, f.ID)
-			}
-		}
-		if !strings.HasSuffix(strings.ToLower(downloadName), ".zip") {
-			downloadName = r.FSNameNoExt + ".zip"
-		}
-	}
-
 	destPath := filepath.Join(platDir, sanitizeFileName(downloadName))
+	if isDirPath(destPath) {
+		return nil, fmt.Errorf("cannot save %s: destination %q is an existing directory — tap Refresh ROM Files", downloadName, destPath)
+	}
 	if onProgress != nil {
 		onProgress(StageProgress{Stage: 1, TotalStages: 4, Title: "[1/4] Downloading...", Detail: downloadName, Fraction: 0})
 	}
@@ -187,17 +440,20 @@ func (d *Downloader) DownloadRom(ctx context.Context, r store.Rom, platformDir s
 	}
 	n, err := d.client.DownloadRom(ctx, r.ID, downloadName, fileIDs, destPath, progressCB)
 	if romm.IsNotFound(err) && len(r.Files) > 0 {
-		altName := r.Files[0].FileName
-		var altIDs []int
-		for _, f := range r.Files {
-			if f.ID > 0 {
-				altIDs = append(altIDs, f.ID)
+		if selected != nil && selected.ID > 0 {
+			n, err = d.client.DownloadRom(ctx, r.ID, downloadName, []int{selected.ID}, destPath, progressCB)
+		} else if !opts.DownloadAll && r.Files[0].FileName != "" {
+			altName := r.Files[0].FileName
+			altDest := filepath.Join(platDir, sanitizeFileName(altName))
+			if !isDirPath(altDest) {
+				downloadName = altName
+				destPath = altDest
+				var altIDs []int
+				if r.Files[0].ID > 0 {
+					altIDs = []int{r.Files[0].ID}
+				}
+				n, err = d.client.DownloadRom(ctx, r.ID, downloadName, altIDs, destPath, progressCB)
 			}
-		}
-		if altName != "" && (altName != downloadName || len(altIDs) != len(fileIDs)) {
-			downloadName = altName
-			destPath = filepath.Join(platDir, sanitizeFileName(downloadName))
-			n, err = d.client.DownloadRom(ctx, r.ID, downloadName, altIDs, destPath, progressCB)
 		}
 	}
 	if err != nil {
@@ -264,13 +520,36 @@ func (d *Downloader) DownloadRom(ctx context.Context, r store.Rom, platformDir s
 		)
 	}
 
-	if err := d.store.UpsertLocalRom(store.LocalRom{
+	newLR := store.LocalRom{
 		RomID:       r.ID,
 		PlatformDir: platformDir,
 		LocalPath:   finalPath,
 		RomStem:     romStem,
-	}); err != nil {
+	}
+	if prevLocalRom != nil {
+		newLR.CoreOverride = prevLocalRom.CoreOverride
+		newLR.SaveSlot = prevLocalRom.SaveSlot
+		newLR.LastPlayedAt = prevLocalRom.LastPlayedAt
+	}
+	if err := d.store.UpsertLocalRom(newLR); err != nil {
 		return nil, err
+	}
+	if opts.ReplaceExisting {
+		cleanNew := filepath.Clean(finalPath)
+		for _, oldPath := range prevLocalFiles {
+			if filepath.Clean(oldPath) == cleanNew {
+				continue
+			}
+			_ = os.Remove(oldPath)
+			_ = os.Remove(oldPath + ".part")
+			if !d.opts.SkipGamelist {
+				rel, rErr := filepath.Rel(platDir, oldPath)
+				if rErr != nil {
+					rel = filepath.Base(oldPath)
+				}
+				_ = rocknix.RemoveGamelistEntry(d.opts.Paths.PlatformGamelistPath(platformDir), rel)
+			}
+		}
 	}
 
 	return &Result{

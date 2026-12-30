@@ -111,6 +111,22 @@ type RomSummaryDTO struct {
 	LastPlayedMs int64  `json:"last_played_ms,omitempty"`
 }
 
+type RomFileDTO struct {
+	ID            int    `json:"id"`
+	FileName      string `json:"file_name"`
+	FilePath      string `json:"file_path"`
+	FileSizeBytes int64  `json:"file_size_bytes"`
+	IsLocal       bool   `json:"is_local"`
+	LocalPath     string `json:"local_path,omitempty"`
+}
+
+type LocalRomFileDTO struct {
+	Path      string `json:"path"`
+	FileName  string `json:"file_name"`
+	SizeBytes int64  `json:"size_bytes"`
+	IsActive  bool   `json:"is_active"`
+}
+
 type RomDetailDTO struct {
 	ID              int    `json:"id"`
 	PlatformID      int    `json:"platform_id"`
@@ -135,9 +151,12 @@ type RomDetailDTO struct {
 	StateReason     string `json:"state_reason"`
 	LatestSaveLine  string `json:"latest_save_line"`
 	LatestStateLine string `json:"latest_state_line"`
-	CheckedOnline   bool   `json:"checked_online"`
-	LocalStateCount int    `json:"local_state_count"`
-	ServerStateCnt  int    `json:"server_state_count"`
+	CheckedOnline   bool              `json:"checked_online"`
+	LocalStateCount int               `json:"local_state_count"`
+	ServerStateCnt  int               `json:"server_state_count"`
+	MultiFile       bool              `json:"multi_file"`
+	Files           []RomFileDTO      `json:"files,omitempty"`
+	LocalFiles      []LocalRomFileDTO `json:"local_files,omitempty"`
 }
 
 type RecentGameDTO struct {

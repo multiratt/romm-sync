@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import com.rommsync.app.data.LocalRomFileDTO
 import com.rommsync.app.data.MissingStateErrorDTO
 import com.rommsync.app.data.RomDetailDTO
 import com.rommsync.app.ui.components.ConfirmDialog
@@ -82,7 +84,10 @@ fun GameDetailScreen(
     onBack: () -> Unit,
     onPlay: (Int) -> Unit,
     onPlaySaveOnly: (Int) -> Unit,
-    onDownload: (Int, String) -> Unit,
+    onDownload: (Int, String, Int, Boolean, Boolean) -> Unit,
+    onRefreshFiles: (Int) -> Unit,
+    onPlayFile: (Int, String) -> Unit,
+    onDeleteLocalFile: (Int, String) -> Unit,
     onCancelDownload: () -> Unit,
     onSync: (Int) -> Unit,
     onManageSaves: (Int, String) -> Unit,
@@ -99,6 +104,10 @@ fun GameDetailScreen(
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var coreMenuExpanded by remember { mutableStateOf(false) }
+    var showDownloadPicker by remember { mutableStateOf(false) }
+    var showPlayPicker by remember { mutableStateOf(false) }
+    var pendingDownload by remember { mutableStateOf<Triple<Int, Boolean, String>?>(null) }
+    var pendingDeleteFile by remember { mutableStateOf<LocalRomFileDTO?>(null) }
 
     if (showDeleteConfirm) {
         ConfirmDialog(
@@ -138,6 +147,133 @@ fun GameDetailScreen(
                     Text("Close", color = RommColors.TextMuted)
                 }
             },
+        )
+    }
+
+    val triggerDownloadChoice: (Int, Boolean, String) -> Unit = { fileId, downloadAll, label ->
+        if (detail.localFiles.isNotEmpty()) {
+            pendingDownload = Triple(fileId, downloadAll, label)
+        } else {
+            onDownload(detail.id, detail.name, fileId, downloadAll, false)
+        }
+    }
+
+    if (showDownloadPicker) {
+        AlertDialog(
+            onDismissRequest = { showDownloadPicker = false },
+            containerColor = RommColors.Surface,
+            title = { Text("Choose ROM File (${detail.files.size})", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    detail.files.forEach { f ->
+                        OutlinedButton(
+                            onClick = {
+                                showDownloadPicker = false
+                                triggerDownloadChoice(f.id, false, f.fileName)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(f.fileName, color = RommColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${formatBytes(f.fileSizeBytes)} · #${f.id}", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                SyncBadgePill(if (f.isLocal) "LOCAL" else "SERVER", overrideColor = if (f.isLocal) RommColors.BadgeSync else null)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            showDownloadPicker = false
+                            triggerDownloadChoice(0, true, "All ${detail.files.size} files (.zip)")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Download All (${detail.files.size} files as .zip)")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadPicker = false; onRefreshFiles(detail.id) }) {
+                    Text("Refresh Files")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadPicker = false }) { Text("Close", color = RommColors.TextMuted) }
+            },
+        )
+    }
+
+    pendingDownload?.let { (fileId, downloadAll, label) ->
+        AlertDialog(
+            onDismissRequest = { pendingDownload = null },
+            containerColor = RommColors.Surface,
+            title = { Text("Existing Local File Found", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("Download \"$label\" alongside existing ROM file(s), or replace them after download completes? (Saves and states are kept.)", color = RommColors.TextMuted) },
+            confirmButton = {
+                Button(onClick = {
+                    pendingDownload = null
+                    onDownload(detail.id, detail.name, fileId, downloadAll, false)
+                }) { Text("Keep Both") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { pendingDownload = null }) { Text("Cancel", color = RommColors.TextMuted) }
+                    TextButton(onClick = {
+                        pendingDownload = null
+                        onDownload(detail.id, detail.name, fileId, downloadAll, true)
+                    }) { Text("Replace Old", color = RommColors.BadgeConflict) }
+                }
+            },
+        )
+    }
+
+    if (showPlayPicker) {
+        AlertDialog(
+            onDismissRequest = { showPlayPicker = false },
+            containerColor = RommColors.Surface,
+            title = { Text("Choose File to Play (${detail.localFiles.size})", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    detail.localFiles.forEach { lf ->
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    showPlayPicker = false
+                                    onPlayFile(detail.id, lf.path)
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(lf.fileName, color = RommColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${formatBytes(lf.sizeBytes)}${if (lf.isActive) " · Last played" else ""}", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            IconButton(onClick = { pendingDeleteFile = lf }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete file", tint = RommColors.BadgeConflict)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlayPicker = false }) { Text("Close") }
+            },
+        )
+    }
+
+    pendingDeleteFile?.let { lf ->
+        ConfirmDialog(
+            title = "Delete ${lf.fileName}?",
+            message = "This removes only this ROM file from your device. Saves, save states, and server files are kept.",
+            confirmText = "Delete File",
+            destructive = true,
+            onConfirm = {
+                pendingDeleteFile = null
+                showPlayPicker = false
+                onDeleteLocalFile(detail.id, lf.path)
+            },
+            onDismiss = { pendingDeleteFile = null },
         )
     }
 
@@ -257,7 +393,10 @@ fun GameDetailScreen(
                 }
             } else if (detail.downloaded) {
                 Button(
-                    onClick = { onPlay(detail.id) },
+                    onClick = {
+                        if (detail.localFiles.size > 1) showPlayPicker = true
+                        else onPlay(detail.id)
+                    },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
@@ -265,15 +404,39 @@ fun GameDetailScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(playActionLabel("Play", playButtonMode), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 }
+                if (detail.localFiles.size > 1) {
+                    OutlinedButton(
+                        onClick = { showPlayPicker = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Text("Manage Local Files (${detail.localFiles.size})")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (detail.files.size > 1) showDownloadPicker = true
+                        else triggerDownloadChoice(detail.files.firstOrNull()?.id ?: 0, false, detail.files.firstOrNull()?.fileName ?: detail.fsName)
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Icon(ImageVector.vectorResource(R.drawable.ic_cloud_download), contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (detail.files.size > 1) "Choose ROM File (${detail.files.size})" else "Download / Replace ROM File")
+                }
             } else {
                 Button(
-                    onClick = { onDownload(detail.id, detail.name) },
+                    onClick = {
+                        if (detail.files.size > 1) showDownloadPicker = true
+                        else triggerDownloadChoice(detail.files.firstOrNull()?.id ?: 0, false, detail.files.firstOrNull()?.fileName ?: detail.fsName)
+                    },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(ImageVector.vectorResource(R.drawable.ic_cloud_download), contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Download ROM", fontWeight = FontWeight.Bold)
+                    Text(if (detail.files.size > 1) "Choose ROM File (${detail.files.size})" else "Download ROM", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -362,7 +525,10 @@ fun GameDetailScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = RommColors.TextPrimary)
             }
-            Text("Game Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = RommColors.TextPrimary)
+            Text("Game Details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = RommColors.TextPrimary, modifier = Modifier.weight(1f))
+            IconButton(onClick = { onRefreshFiles(detail.id) }) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh ROM Files", tint = RommColors.TextPrimary)
+            }
         }
         if (isLandscape) {
             Row(

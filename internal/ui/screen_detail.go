@@ -24,6 +24,7 @@ type detailAction struct {
 type detailState struct {
 	rom        *store.Rom
 	platDir    string
+	localFiles []downloader.LocalRomFileInfo
 	core       string
 	coreList   []string
 	actions    []detailAction
@@ -94,6 +95,9 @@ func (a *App) openDetail(romID int, push bool) {
 		stateCnt = len(syncer.ScanLocalStates(paths.PlatformSaveStatesDir(platDir), rom.RomStem))
 	}
 
+	lr, _ := a.store.GetLocalRom(rom.ID)
+	localFiles := a.dl.ListLocalRomFiles(platDir, *rom, lr)
+
 	var acts []detailAction
 	if rom.IsLocal {
 		menuBtn := rocknix.DetectMenuButtonLabel(uint16(a.cfg.CustomMenuKeycode))
@@ -105,14 +109,35 @@ func (a *App) openDetail(romID int, push bool) {
 		case "latest_state_local":
 			playSub = "Resume newest state on this device · Press " + menuBtn + " for menu"
 		}
+		if len(localFiles) > 1 {
+			playSub = fmt.Sprintf("%d local files — asks which file to play", len(localFiles))
+		}
 		acts = append(acts, detailAction{id: "play", label: playLabel, sub: playSub})
+		if len(localFiles) > 1 {
+			acts = append(acts, detailAction{id: "local_files", label: fmt.Sprintf("Manage Local Files (%d)", len(localFiles)), sub: "Pick file to play or delete individual ROM files (keeps saves)"})
+		}
 		acts = append(acts, detailAction{id: "saves", label: "Manage Saves & States", sub: "Load & Play saves or states, view previews, delete, or duplicate"})
 		acts = append(acts, detailAction{id: "sync", label: "Sync This Game Now", sub: "Upload/download battery saves & save states"})
+		dlLabel := "Download / Replace ROM File"
+		dlSub := "Fetch latest file from RomM server (asks replace or keep both)"
+		if len(rom.Files) > 1 {
+			dlLabel = fmt.Sprintf("Choose ROM File (%d)", len(rom.Files))
+			dlSub = "Pick a specific ROM file or download all (multi-disc)"
+		}
+		acts = append(acts, detailAction{id: "download", label: dlLabel, sub: dlSub})
+		acts = append(acts, detailAction{id: "refresh_files", label: "Refresh ROM Files", sub: "Re-fetch this game's file list from RomM server (Y)"})
 		acts = append(acts, detailAction{id: "core", label: fmt.Sprintf("Core: %s", core), sub: "Press A to cycle available RetroArch cores"})
 		acts = append(acts, detailAction{id: "bios", label: "Download Missing BIOS", sub: "Fetch platform firmware into /storage/roms/bios"})
 		acts = append(acts, detailAction{id: "delete", label: "Delete from Device (Keep on Server)", sub: "Free SD space — RomM server copy is never deleted"})
 	} else {
-		acts = append(acts, detailAction{id: "download", label: "Download Game", sub: "Save locally for offline play + fetch cover art"})
+		dlLabel := "Download Game"
+		dlSub := "Save locally for offline play + fetch cover art"
+		if len(rom.Files) > 1 {
+			dlLabel = fmt.Sprintf("Choose ROM File (%d)", len(rom.Files))
+			dlSub = "Multiple files on server — choose one or download all"
+		}
+		acts = append(acts, detailAction{id: "download", label: dlLabel, sub: dlSub})
+		acts = append(acts, detailAction{id: "refresh_files", label: "Refresh ROM Files", sub: "Re-fetch this game's file list from RomM server (Y)"})
 		acts = append(acts, detailAction{id: "bios", label: "Download Missing BIOS", sub: "Fetch platform firmware into /storage/roms/bios"})
 	}
 
@@ -121,8 +146,9 @@ func (a *App) openDetail(romID int, push bool) {
 		cur = 0
 	}
 	d := &detailState{
-		rom:       rom,
-		platDir:   platDir,
+		rom:        rom,
+		platDir:    platDir,
+		localFiles: localFiles,
 		core:      core,
 		coreList:  coreList,
 		actions:   acts,
@@ -185,6 +211,10 @@ func (a *App) handleDetail(act Action) {
 		if d.rom != nil && d.rom.IsLocal {
 			a.syncSingleGame(d.rom.ID)
 		}
+	case ActionY:
+		if d.rom != nil {
+			a.refreshRomFiles(d.rom.ID, false)
+		}
 	case ActionConfirm:
 		if len(d.actions) == 0 {
 			return
@@ -201,7 +231,15 @@ func (a *App) execDetailAction(id string) {
 	r := *d.rom
 	switch id {
 	case "play":
+		if len(d.localFiles) > 1 {
+			a.openPlayFilePicker(r, d.platDir, d.localFiles, true)
+			return
+		}
 		a.launchRomWithPlayMode(r.ID)
+	case "local_files":
+		a.openPlayFilePicker(r, d.platDir, d.localFiles, false)
+	case "refresh_files":
+		a.refreshRomFiles(r.ID, false)
 	case "states":
 		a.openStates(r, d.platDir, d.core)
 	case "saves":
@@ -225,30 +263,7 @@ func (a *App) execDetailAction(id string) {
 		a.openDetail(r.ID, false)
 		a.showToast("Core set to "+next, colAccent, 2*time.Second)
 	case "download":
-		a.runCancellableTask("[1/4] Downloading...", r.Name, true, func(ctx context.Context, progress func(string, string, float64)) {
-			online, _ := a.mgr.CheckOnline(ctx)
-			if !online {
-				a.showToast("Offline: cannot download", colWarn, 3*time.Second)
-				return
-			}
-			_, err := a.dl.DownloadRom(ctx, r, d.platDir, func(sp downloader.StageProgress) {
-				progress(sp.Title, sp.Detail, sp.Fraction)
-			})
-			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					a.showToast("Download cancelled", colWarn, 3*time.Second)
-					return
-				}
-				a.showToast("Download failed: "+err.Error(), colDanger, 4*time.Second)
-				return
-			}
-			if a.cfg.AutoSyncOnPlay {
-				progress("[4/4] Syncing saves & states...", r.Name, -1)
-				_ = a.mgr.SyncRom(ctx, r.ID)
-			}
-			a.openDetail(r.ID, false)
-			a.showToast("Downloaded & ready offline!", colSuccess, 3*time.Second)
-		})
+		a.openDownloadFilePicker(r, d.platDir, d.localFiles)
 	case "bios":
 		a.runCancellableTask("BIOS Download", "Checking platform firmware...", true, func(ctx context.Context, progress func(string, string, float64)) {
 			n, err := a.dl.DownloadMissingBIOS(ctx, r.PlatformID, func(name string, done, total int) {
@@ -412,5 +427,5 @@ func (a *App) renderDetail(c *gfx.Canvas) {
 		c.DrawTextClipped(30, y+32, c.W-60, act.sub, 10.5, false, colMuted)
 	}
 
-	a.drawFooter("A: Select  X: Sync Game  B: Back")
+	a.drawFooter("A: Select  X: Sync  Y: Refresh Files  B: Back")
 }

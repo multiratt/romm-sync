@@ -150,6 +150,18 @@ object RommCoreRepository {
         json.decodeFromString(eng().getRomDetailJSON(romId.toLong()))
     }
 
+    suspend fun refreshRomDetail(romId: Int): RomDetailDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().refreshRomDetailJSON(romId.toLong()))
+    }
+
+    suspend fun setActiveLocalRomFile(romId: Int, filePath: String) = withContext(Dispatchers.IO) {
+        eng().setActiveLocalRomFile(romId.toLong(), filePath)
+    }
+
+    suspend fun deleteLocalRomFile(romId: Int, filePath: String) = withContext(Dispatchers.IO) {
+        eng().deleteLocalRomFile(romId.toLong(), filePath)
+    }
+
     suspend fun listRecentGames(limit: Int = 30): List<RecentGameDTO> = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().listRecentGamesJSON(limit.toLong()))
     }
@@ -157,13 +169,27 @@ object RommCoreRepository {
     suspend fun downloadRom(
         romId: Int,
         onProgress: (stage: String, fraction: Float, detail: String) -> Unit,
+    ): String = downloadRomFile(romId, 0, false, false, onProgress)
+
+    suspend fun downloadRomFile(
+        romId: Int,
+        fileId: Int,
+        downloadAll: Boolean,
+        replaceExisting: Boolean,
+        onProgress: (stage: String, fraction: Float, detail: String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
-        eng().downloadRom(romId.toLong(), object : ProgressListener {
-            override fun onProgress(stage: String?, current: Long, total: Long, message: String?) {
-                val frac = if (current >= 0 && total > 0) (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
-                onProgress(stage.orEmpty(), frac, message.orEmpty())
-            }
-        })
+        eng().downloadRomFile(
+            romId.toLong(),
+            fileId.toLong(),
+            downloadAll,
+            replaceExisting,
+            object : ProgressListener {
+                override fun onProgress(stage: String?, current: Long, total: Long, message: String?) {
+                    val frac = if (current >= 0 && total > 0) (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+                    onProgress(stage.orEmpty(), frac, message.orEmpty())
+                }
+            },
+        )
     }
 
     fun cancelDownload() {
