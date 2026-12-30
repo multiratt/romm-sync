@@ -1561,6 +1561,47 @@ func (e *Engine) DeleteLocalBIOS(entryJSON string) error {
 	return e.mgr.DeleteLocalBIOS(en)
 }
 
+func (e *Engine) BuildBIOSOverviewJSON() (string, error) {
+	coresDir := filepath.Join(e.storageRoot, "cores")
+	if strings.TrimSpace(e.storageRoot) == "" {
+		coresDir = filepath.Join(filepath.Dir(e.cfg.RomsDir), "cores")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ov, err := e.mgr.BuildBIOSOverview(ctx, coresDir, true, e.mgr.IsOnline())
+	if ov == nil {
+		ov = &syncer.BIOSOverview{Emulators: []syncer.EmulatorReadinessEntry{}, OtherBIOS: []syncer.BIOSEntry{}}
+	}
+	if ov.Emulators == nil {
+		ov.Emulators = []syncer.EmulatorReadinessEntry{}
+	}
+	if ov.OtherBIOS == nil {
+		ov.OtherBIOS = []syncer.BIOSEntry{}
+	}
+	// Return partial local overview even if server fetch had a transient error.
+	_ = err
+	return marshalJSON(ov)
+}
+
+func (e *Engine) ImportBIOSFileJSON(srcPath, displayName string, platformID int, uploadToServer, allowUnverifiedOverwrite bool) (string, error) {
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = filepath.Base(srcPath)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := e.mgr.ImportBIOSFileFromStream(ctx, name, f, platformID, uploadToServer, allowUnverifiedOverwrite)
+	if err != nil {
+		return "", err
+	}
+	return marshalJSON(res)
+}
+
 func (e *Engine) GetAvailableCoresJSON(platformDir string) (string, error) {
 	cores := e.mgr.AvailableCores(platformDir)
 	if len(cores) == 0 {

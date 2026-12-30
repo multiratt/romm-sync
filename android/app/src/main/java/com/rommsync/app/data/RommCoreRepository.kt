@@ -335,6 +335,28 @@ object RommCoreRepository {
         eng().deleteLocalBIOS(rawJson)
     }
 
+    suspend fun buildBiosOverview(): BIOSOverviewDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().buildBIOSOverviewJSON())
+    }
+
+    suspend fun importBiosFile(
+        srcPath: String,
+        displayName: String,
+        platformId: Int,
+        uploadToServer: Boolean,
+        allowUnverifiedOverwrite: Boolean,
+    ): BIOSImportResultDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(
+            eng().importBIOSFileJSON(
+                srcPath,
+                displayName,
+                platformId.toLong(),
+                uploadToServer,
+                allowUnverifiedOverwrite,
+            )
+        )
+    }
+
     suspend fun readLogs(maxLines: Int = 200): String = withContext(Dispatchers.IO) {
         eng().readLogs(maxLines.toLong())
     }

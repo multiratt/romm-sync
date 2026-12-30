@@ -349,6 +349,63 @@ data class BIOSEntryDTO(
     @SerialName("HasServer") val hasServer: Boolean = false,
     @SerialName("LocalSize") val localSize: Long = 0,
     @SerialName("ServerSize") val serverSize: Long = 0,
+    @SerialName("LocalMD5") val localMd5: String = "",
+    @SerialName("LocalCRC") val localCrc: String = "",
+    @SerialName("LocalVerified") val localVerified: Boolean = false,
+    @SerialName("IsKnownBIOS") val isKnownBios: Boolean = false,
+    @SerialName("UsedByCores") val usedByCores: List<String> = emptyList(),
+)
+
+@Serializable
+data class EmulatorReadinessDTO(
+    @SerialName("core_name") val coreName: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("so_file_name") val soFileName: String = "",
+    val platforms: List<String> = emptyList(),
+    @SerialName("primary_platform_id") val primaryPlatformId: Int = 0,
+    @SerialName("primary_platform_dir") val primaryPlatformDir: String = "",
+    @SerialName("local_version") val localVersion: String = "",
+    val downloaded: Boolean = false,
+    @SerialName("in_retroarch") val inRetroArch: Boolean = false,
+    @SerialName("downloaded_path") val downloadedPath: String = "",
+    @SerialName("core_status") val coreStatus: String = "",
+    @SerialName("supports_hle") val supportsHle: Boolean = false,
+    @SerialName("bios_required") val biosRequired: Boolean = false,
+    @SerialName("bios_status") val biosStatus: String = "",
+    @SerialName("bios_summary") val biosSummary: String = "",
+    @SerialName("bios_ready_count") val biosReadyCount: Int = 0,
+    @SerialName("bios_total_count") val biosTotalCount: Int = 0,
+    @SerialName("bios_entries") val biosEntries: List<BIOSEntryDTO> = emptyList(),
+    @SerialName("overall_status") val overallStatus: String = "",
+)
+
+@Serializable
+data class BIOSOverviewDTO(
+    val emulators: List<EmulatorReadinessDTO> = emptyList(),
+    @SerialName("other_bios") val otherBios: List<BIOSEntryDTO> = emptyList(),
+    @SerialName("cores_ready") val coresReady: Int = 0,
+    @SerialName("cores_total") val coresTotal: Int = 0,
+    @SerialName("bios_ready") val biosReady: Int = 0,
+    @SerialName("bios_total") val biosTotal: Int = 0,
+    @SerialName("missing_count") val missingCount: Int = 0,
+    @SerialName("bios_compat_mode") val biosCompatMode: String = "auto",
+    @SerialName("bios_sync_mode") val biosSyncMode: String = "2way",
+)
+
+@Serializable
+data class BIOSImportResultDTO(
+    @SerialName("file_name") val fileName: String = "",
+    @SerialName("local_path") val localPath: String = "",
+    val size: Long = 0,
+    val md5: String = "",
+    val crc32: String = "",
+    @SerialName("is_known_bios") val isKnownBios: Boolean = false,
+    val verified: Boolean = false,
+    val warning: String = "",
+    @SerialName("platform_id") val platformId: Int = 0,
+    @SerialName("platform_dir") val platformDir: String = "",
+    @SerialName("server_uploaded") val serverUploaded: Boolean = false,
+    @SerialName("server_warning") val serverWarning: String = "",
 )
 
 @Serializable
@@ -424,6 +481,7 @@ data class ReleaseInfoDTO(
     @SerialName("asset_size") val assetSize: Long = 0,
     @SerialName("asset_sha256") val assetSha256: String = "",
     @SerialName("notes") val notes: String = "",
+    @SerialName("short_notes") val shortNotes: List<String> = emptyList(),
     @SerialName("published_at") val publishedAt: String = "",
     @SerialName("has_update") val hasUpdate: Boolean = false,
     @SerialName("skipped") val skipped: Boolean = false,

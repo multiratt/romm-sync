@@ -503,6 +503,26 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 		}
 	}
 
+	// 1b. Populate expected BIOS entries from knownBIOSMap for cached platforms (critical on Android
+	// where ROCKNIX's /usr/share/libretro/info directory does not exist).
+	if plats, pErr := m.store.ListPlatforms(); pErr == nil {
+		for _, p := range plats {
+			coreName := emu.CanonicalCoreName(m.ActiveCoreFor(p.RocknixDir, "", ""))
+			for _, fname := range ExpectedBIOSFilesForPlatformDir(p.RocknixDir) {
+				e := ensure(fname)
+				e.IsKnownBIOS = true
+				if e.PlatformID == 0 {
+					e.PlatformID = p.ID
+					e.PlatformName = p.Name
+					e.PlatformDir = p.RocknixDir
+				}
+				if coreName != "" && !slices.Contains(e.UsedByCores, coreName) {
+					e.UsedByCores = append(e.UsedByCores, coreName)
+				}
+			}
+		}
+	}
+
 	// 2. Scan local BIOSDir.
 	if dirEntries, err := os.ReadDir(m.cfg.BIOSDir); err == nil {
 		for _, de := range dirEntries {

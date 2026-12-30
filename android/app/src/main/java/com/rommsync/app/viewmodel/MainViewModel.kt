@@ -1,6 +1,7 @@
 package com.rommsync.app.viewmodel
 
 import android.app.Application
+import com.rommsync.app.data.BIOSOverviewDTO
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -111,6 +112,7 @@ data class AppUiState(
     val stateCatalog: List<StateEntryDTO> = emptyList(),
     val conflicts: List<SyncConflictDTO> = emptyList(),
     val biosEntries: List<Pair<BIOSEntryDTO, String>> = emptyList(),
+    val biosOverview: BIOSOverviewDTO = BIOSOverviewDTO(),
     val coreCompatEntries: List<CoreCompatEntryDTO> = emptyList(),
     val requiredCores: List<RequiredCoreDTO> = emptyList(),
     val logsText: String = "",
@@ -1300,6 +1302,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { bios -> _state.update { it.copy(biosEntries = bios) } }
                 .onFailure { err -> RommCoreRepository.logMessage("buildBiosCatalog failed: ${err.message}") }
         }
+        viewModelScope.launch {
+            runCatching { RommCoreRepository.buildBiosOverview() }
+                .onSuccess { ov -> _state.update { it.copy(biosOverview = ov) } }
+                .onFailure { err -> RommCoreRepository.logMessage("buildBiosOverview failed: ${err.message}") }
+        }
         refreshRetroArchConfigFiles()
     }
 
@@ -1645,6 +1652,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(snackbarMessage = "Local BIOS deleted") }
             }.onFailure { err ->
                 _state.update { it.copy(snackbarMessage = "BIOS delete failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun importBiosUri(uri: Uri, platformId: Int = 0, uploadToServer: Boolean = true, allowUnverifiedOverwrite: Boolean = false) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val maxBytes = 64L * 1024L * 1024L
+            _state.update { it.copy(busyMessage = "Validating BIOS file...") }
+            runCatching {
+                var displayName = "bios.bin"
+                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (nIdx >= 0 && !c.isNull(nIdx)) displayName = c.getString(nIdx)
+                        if (sIdx >= 0 && !c.isNull(sIdx)) {
+                            val sz = c.getLong(sIdx)
+                            if (sz > maxBytes) throw IllegalArgumentException("BIOS file exceeds 64 MB limit")
+                            if (sz == 0L) throw IllegalArgumentException("Selected BIOS file is empty")
+                        }
+                    }
+                }
+                val tmpDir = java.io.File(ctx.cacheDir, "bios_import").apply { mkdirs() }
+                val tmpFile = java.io.File(tmpDir, "upload.tmp")
+                try {
+                    val ins = ctx.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Cannot open selected file")
+                    ins.use { input ->
+                        java.io.FileOutputStream(tmpFile).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                total += r
+                                if (total > maxBytes) throw IllegalArgumentException("BIOS file exceeds 64 MB limit")
+                                out.write(buf, 0, r)
+                            }
+                            if (total == 0L) throw IllegalArgumentException("Selected BIOS file is empty")
+                        }
+                    }
+                    _state.update { it.copy(busyMessage = "Importing $displayName...") }
+                    val res = RommCoreRepository.importBiosFile(
+                        srcPath = tmpFile.absolutePath,
+                        displayName = displayName,
+                        platformId = platformId,
+                        uploadToServer = uploadToServer,
+                        allowUnverifiedOverwrite = allowUnverifiedOverwrite,
+                    )
+                    loadSettingsExtras()
+                    val notes = buildList {
+                        add(
+                            when {
+                                res.verified -> "Saved ${res.fileName} (verified)"
+                                res.isKnownBios -> "Saved ${res.fileName} (unverified)"
+                                else -> "Saved ${res.fileName}"
+                            }
+                        )
+                        if (res.serverUploaded) add("uploaded to server")
+                        if (res.warning.isNotBlank()) add(res.warning)
+                        if (res.serverWarning.isNotBlank()) add(res.serverWarning)
+                    }
+                    _state.update { it.copy(busyMessage = null, snackbarMessage = notes.joinToString(" · ")) }
+                } finally {
+                    runCatching { tmpFile.delete() }
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "BIOS import failed: ${err.message}") }
             }
         }
     }

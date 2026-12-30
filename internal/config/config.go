@@ -50,7 +50,7 @@ type Config struct {
 	BackupKeepCount     int    `json:"backup_keep_count"` // 0 = unlimited
 	DefaultSaveSlot     string `json:"default_save_slot"`
 	PlayButtonMode      string `json:"play_button_mode"` // "save" | "latest_state_all" | "latest_state_local"
-	BIOSCompatMode      string `json:"bios_compat_mode"` // "hle" | "official"
+	BIOSCompatMode      string `json:"bios_compat_mode"` // "auto" | "official" | "hle"
 	ShowHeaderClock     bool   `json:"show_header_clock"`
 	ShowHeaderBattery   bool   `json:"show_header_battery"`
 	HomeLayout            string `json:"home_layout"`         // "grid" | "list"
@@ -129,7 +129,7 @@ func Default(appDir string) *Config {
 		BackupKeepCount:     10,
 		DefaultSaveSlot:     DefaultSaveSlot,
 		PlayButtonMode:      "save",
-		BIOSCompatMode:      "hle",
+		BIOSCompatMode:      "auto",
 		ShowHeaderClock:     true,
 		ShowHeaderBattery:   true,
 		HomeLayout:          "grid",
@@ -206,9 +206,9 @@ func (c *Config) normalize() {
 		c.SyncPolicy = "newest_wins"
 	}
 	switch c.BIOSCompatMode {
-	case "hle", "official":
+	case "auto", "hle", "official":
 	default:
-		c.BIOSCompatMode = "hle"
+		c.BIOSCompatMode = "auto"
 	}
 	if c.HomeLayout != "list" {
 		c.HomeLayout = "grid"

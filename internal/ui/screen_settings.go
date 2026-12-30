@@ -197,9 +197,12 @@ func (a *App) settingsItems() []settingItem {
 	case "latest_state_local":
 		playBtnVal = "Latest Local State"
 	}
-	biosCompatVal := "Built-in HLE (Best)"
-	if a.cfg.BIOSCompatMode == "official" {
-		biosCompatVal = "Official BIOS"
+	biosCompatVal := "Auto (Prefer Official)"
+	switch a.cfg.BIOSCompatMode {
+	case "official":
+		biosCompatVal = "Official (Force)"
+	case "hle":
+		biosCompatVal = "HLE (Force)"
 	}
 	conflictVal := "Newest"
 	if a.cfg.SyncPolicy == "manual" {
@@ -473,10 +476,13 @@ func (a *App) activateSettingByID(id string) {
 			a.cfg.SyncPolicy = "manual"
 		}
 	case "bios_compat":
-		if a.cfg.BIOSCompatMode == "official" {
-			a.cfg.BIOSCompatMode = "hle"
-		} else {
+		switch a.cfg.BIOSCompatMode {
+		case "auto":
 			a.cfg.BIOSCompatMode = "official"
+		case "official":
+			a.cfg.BIOSCompatMode = "hle"
+		default:
+			a.cfg.BIOSCompatMode = "auto"
 		}
 	case "bios_sync":
 		switch a.cfg.BIOSSyncMode {

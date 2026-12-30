@@ -680,29 +680,39 @@ func resolveInitialBIOSMode(core string, loadState *StateEntry, biosDir, cfgMode
 	if !rocknix.CoreSupportsHLE(core) {
 		return ""
 	}
-	def := strings.ToLower(strings.TrimSpace(cfgMode))
-	if def != "official" {
-		def = "hle"
-	}
-	if loadState != nil && loadState.ServerRaw != nil {
-		meta := ParseCompatLabels(loadState.ServerRaw.Labels)
-		if meta.NoBIOS {
-			return "hle"
-		}
-		if len(meta.BIOSCRCs) > 0 && biosDir != "" {
-			allPresent := true
-			for fname := range meta.BIOSCRCs {
-				if _, err := os.Stat(filepath.Join(biosDir, fname)); err != nil {
-					allPresent = false
-					break
+	mode := strings.ToLower(strings.TrimSpace(cfgMode))
+	switch mode {
+	case "official":
+		// Explicit Force Official: do not override silently with state labels.
+		return "official"
+	case "hle":
+		// Explicit Force HLE: do not override silently with local BIOS or state labels.
+		return "hle"
+	default:
+		// "auto" (prefer official BIOS whenever found locally).
+		if loadState != nil && loadState.ServerRaw != nil {
+			meta := ParseCompatLabels(loadState.ServerRaw.Labels)
+			if meta.NoBIOS {
+				return "hle"
+			}
+			if len(meta.BIOSCRCs) > 0 && biosDir != "" {
+				allPresent := true
+				for fname := range meta.BIOSCRCs {
+					if _, err := os.Stat(filepath.Join(biosDir, fname)); err != nil {
+						allPresent = false
+						break
+					}
+				}
+				if allPresent {
+					return "official"
 				}
 			}
-			if allPresent {
-				return "official"
-			}
 		}
+		if _, ok := FindLocalBIOSForCore(biosDir, core); ok {
+			return "official"
+		}
+		return "hle"
 	}
-	return def
 }
 
 // ResolveDeviceLabel turns a RomM device ID / labels / browser flag into a short human-readable label.
@@ -1113,7 +1123,8 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 		} else {
 			menuFn = req.OnInGameMenu
 		}
-		canRetryBIOS := rocknix.CoreSupportsHLE(curCore) && !triedBIOSForCore
+		autoMode := strings.EqualFold(strings.TrimSpace(m.cfg.BIOSCompatMode), "auto") || strings.TrimSpace(m.cfg.BIOSCompatMode) == ""
+		canRetryBIOS := rocknix.CoreSupportsHLE(curCore) && !triedBIOSForCore && autoMode && req.BIOSModeOverride == ""
 		autoAbort := curLoadPath != "" && (canRetryBIOS || len(fallbackCores) > 0)
 		_ = m.store.TouchRomPlayed(rom.ID)
 		launchSlot := effectiveActiveSlot(*lr, m.cfg.DefaultSaveSlot)

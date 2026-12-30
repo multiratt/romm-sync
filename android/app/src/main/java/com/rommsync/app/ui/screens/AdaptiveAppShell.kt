@@ -155,9 +155,18 @@ fun AdaptiveAppShell(
                         color = RommColors.TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (updatePopupInfo.notes.isNotBlank()) {
+                    if (updatePopupInfo.shortNotes.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            updatePopupInfo.shortNotes.forEach { bullet ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("•", color = RommColors.Primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text(bullet, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else if (updatePopupInfo.notes.isNotBlank()) {
                         Text(
-                            updatePopupInfo.notes.take(800),
+                            updatePopupInfo.notes.take(500),
                             color = RommColors.TextMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -367,6 +376,7 @@ fun AdaptiveAppShell(
                         forceCleanRetroArchExit = ui.forceCleanRetroArchExit,
                         raMenuScale = ui.raMenuScale,
                         biosEntries = ui.biosEntries,
+                        biosOverview = ui.biosOverview,
                         requiredCores = ui.requiredCores,
                         logsText = ui.logsText,
                         raConfigFiles = ui.raConfigFiles,
@@ -388,6 +398,7 @@ fun AdaptiveAppShell(
                         onSyncSingleBios = { vm.syncSingleBios(it) },
                         onUploadSingleBios = { vm.uploadSingleBios(it) },
                         onDeleteLocalBios = { vm.deleteLocalBios(it) },
+                        onImportBiosUri = { uri, platId, upSrv, allowOv -> vm.importBiosUri(uri, platId, upSrv, allowOv) },
                         onRefreshRaConfigs = { vm.refreshRetroArchConfigFiles() },
                         onSelectRaConfigFile = { vm.loadRetroArchConfigFile(it) },
                         onEditRaConfigText = { vm.updateRaConfigEditorText(it) },

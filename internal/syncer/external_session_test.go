@@ -237,6 +237,7 @@ func TestExternalSessionRetroArchSharedMirrorAndOverride(t *testing.T) {
 	cfg.RomsDir = filepath.Join(tmp, "roms")
 	cfg.SaveStatesDir = filepath.Join(tmp, "savestates")
 	cfg.BIOSDir = filepath.Join(tmp, "bios")
+	cfg.BIOSCompatMode = "hle"
 	cfg.ServerURL = "http://127.0.0.1:1"
 	cfg.AutoSyncOnPlay = true
 	cfg.SyncStates = true

@@ -640,6 +640,16 @@ func (m *Manager) PrepareExternalLaunch(ctx context.Context, req LaunchRequest, 
 			}
 		}
 		if biosMode != "" {
+			foundBIOS, hasLocalBIOS := FindLocalBIOSForCore(paths.BIOSDir, core)
+			if biosMode == "official" && !hasLocalBIOS {
+				msg := fmt.Sprintf("No local BIOS found for %s; core may fall back to HLE", core)
+				log.Printf("bios_detect=official (warning: %s)", msg)
+				spec.Warnings = append(spec.Warnings, msg)
+			} else if biosMode == "official" && hasLocalBIOS {
+				log.Printf("bios_detect=official (found %s, cfg=%s)", foundBIOS, m.cfg.BIOSCompatMode)
+			} else {
+				log.Printf("bios_detect=%s (cfg=%s, localFound=%v)", biosMode, m.cfg.BIOSCompatMode, hasLocalBIOS)
+			}
 			raOptBackups = applyAndroidCoreOptOverride(raRoot, core, biosMode)
 		}
 	}

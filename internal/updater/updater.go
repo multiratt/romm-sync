@@ -67,7 +67,8 @@ type ReleaseInfo struct {
 	AssetURL       string `json:"asset_url"`
 	AssetSize      int64  `json:"asset_size"`
 	AssetSHA256    string `json:"asset_sha256,omitempty"`
-	Notes          string `json:"notes"`
+	Notes          string   `json:"notes"`
+	ShortNotes     []string `json:"short_notes,omitempty"`
 	PublishedAt    string `json:"published_at,omitempty"`
 	HasUpdate      bool   `json:"has_update"`
 	Skipped        bool   `json:"skipped"`
@@ -216,6 +217,7 @@ func CheckLatest(ctx context.Context, repo, currentVersion, target, skippedVersi
 		TagName:        rel.TagName,
 		ReleaseURL:     rel.HTMLURL,
 		Notes:          strings.TrimSpace(rel.Body),
+		ShortNotes:     ExtractShortNotes(rel.Body),
 		PublishedAt:    rel.PublishedAt,
 		CheckedAt:      time.Now().Format(time.RFC3339),
 	}
@@ -335,4 +337,77 @@ func DownloadAsset(ctx context.Context, info *ReleaseInfo, destPath string, prog
 		progress(done, total)
 	}
 	return nil
+}
+
+// ExtractShortNotes extracts concise plain-text bullet points for in-app display and update popups.
+// It prefers a "## Highlights" / "## Summary" section when present; otherwise it extracts the first
+// concise bullet items from markdown release notes, preserving the full body in ReleaseInfo.Notes.
+func ExtractShortNotes(body string) []string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	var highlights []string
+	var fallback []string
+	inHighlights := false
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "#") {
+			head := strings.ToLower(strings.TrimSpace(strings.TrimLeft(t, "#")))
+			if strings.HasPrefix(head, "highlight") || strings.HasPrefix(head, "summary") || strings.HasPrefix(head, "quick summary") {
+				inHighlights = true
+				continue
+			}
+			if inHighlights {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+			cleaned := cleanMarkdownBullet(strings.TrimSpace(t[2:]))
+			if cleaned == "" {
+				continue
+			}
+			if inHighlights {
+				if len(highlights) < 6 {
+					highlights = append(highlights, cleaned)
+				}
+			} else if len(fallback) < 5 {
+				fallback = append(fallback, cleaned)
+			}
+		}
+	}
+	if len(highlights) > 0 {
+		return highlights
+	}
+	return fallback
+}
+
+func cleanMarkdownBullet(s string) string {
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	s = strings.ReplaceAll(s, "`", "")
+	for {
+		openB := strings.Index(s, "[")
+		mid := -1
+		if openB >= 0 {
+			mid = strings.Index(s[openB:], "](")
+		}
+		if openB < 0 || mid < 0 {
+			break
+		}
+		mid += openB
+		closeP := strings.Index(s[mid+2:], ")")
+		if closeP < 0 {
+			break
+		}
+		closeP += mid + 2
+		s = s[:openB] + s[openB+1:mid] + s[closeP+1:]
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) > 120 {
+		s = strings.TrimSpace(string(runes[:117])) + "..."
+	}
+	return s
 }

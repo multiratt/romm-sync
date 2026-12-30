@@ -1549,7 +1549,16 @@ func (a *App) renderUpdateModal(c *gfx.Canvas) {
 	c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
 	c.StrokeRoundRect(mx, my, mw, mh, 12, colAccent)
 	c.DrawTextClipped(mx+20, my+30, mw-40, fmt.Sprintf("Update Available: v%s -> v%s", info.CurrentVersion, info.LatestVersion), 16, true, colAccent)
-	notes := strings.TrimSpace(info.Notes)
+	notes := ""
+	if len(info.ShortNotes) > 0 {
+		lines := make([]string, 0, minInt(4, len(info.ShortNotes)))
+		for i := 0; i < len(info.ShortNotes) && i < 4; i++ {
+			lines = append(lines, "• "+info.ShortNotes[i])
+		}
+		notes = strings.Join(lines, "\n")
+	} else {
+		notes = strings.TrimSpace(info.Notes)
+	}
 	if notes == "" {
 		notes = "A newer release is available on GitHub."
 	}

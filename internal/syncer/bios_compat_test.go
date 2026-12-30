@@ -402,17 +402,26 @@ func TestDeviceLabelsHLEAnd403ShortCircuit(t *testing.T) {
 		t.Fatalf("unexpected forceNoBIOS labels: %+v (%v)", meta, labels)
 	}
 
-	// resolveInitialBIOSMode matches state's label directly.
+	// resolveInitialBIOSMode honors explicit force modes and prefers official in auto mode.
 	stHLE := &StateEntry{ServerRaw: &romm.StateSchema{Labels: []string{"bios:none"}}}
-	if got := resolveInitialBIOSMode("mgba", stHLE, biosDir, "official"); got != "hle" {
-		t.Fatalf("expected hle for bios:none state, got %q", got)
+	if got := resolveInitialBIOSMode("mgba", stHLE, biosDir, "auto"); got != "hle" {
+		t.Fatalf("auto: expected hle for bios:none state, got %q", got)
+	}
+	if got := resolveInitialBIOSMode("mgba", stHLE, biosDir, "official"); got != "official" {
+		t.Fatalf("force official: expected official even on bios:none state, got %q", got)
 	}
 	stOff := &StateEntry{ServerRaw: &romm.StateSchema{Labels: []string{"bios:gba_bios.bin=12345678"}}}
-	if got := resolveInitialBIOSMode("mgba", stOff, biosDir, "hle"); got != "official" {
-		t.Fatalf("expected official when referenced BIOS exists, got %q", got)
+	if got := resolveInitialBIOSMode("mgba", stOff, biosDir, "auto"); got != "official" {
+		t.Fatalf("auto: expected official when referenced BIOS exists, got %q", got)
 	}
-	if got := resolveInitialBIOSMode("mgba", nil, biosDir, ""); got != "hle" {
-		t.Fatalf("expected default hle for mgba, got %q", got)
+	if got := resolveInitialBIOSMode("mgba", stOff, biosDir, "hle"); got != "hle" {
+		t.Fatalf("force hle: expected hle even on official state, got %q", got)
+	}
+	if got := resolveInitialBIOSMode("mgba", nil, biosDir, "auto"); got != "official" {
+		t.Fatalf("auto: expected official when local gba_bios.bin exists, got %q", got)
+	}
+	if got := resolveInitialBIOSMode("mgba", nil, t.TempDir(), "auto"); got != "hle" {
+		t.Fatalf("auto: expected hle fallback when no local BIOS exists, got %q", got)
 	}
 
 	// HTTP 403 on BIOS upload must short-circuit silently after 1 attempt.

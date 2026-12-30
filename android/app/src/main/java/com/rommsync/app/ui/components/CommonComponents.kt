@@ -57,9 +57,9 @@ import java.util.Date
 import java.util.Locale
 
 fun badgeColor(label: String): Color = when (label.uppercase()) {
-    "SYNC", "SYNCED", "MATCH", "IN RETROARCH", "READY", "UP TO DATE" -> RommColors.BadgeSync
+    "SYNC", "SYNCED", "MATCH", "IN RETROARCH", "IN RA", "READY", "UP TO DATE", "NOT REQUIRED" -> RommColors.BadgeSync
     "SERVER", "SERVER ONLY", "SERVER NEWER", "DOWNLOADED", "CLOUD", "UPDATE" -> RommColors.BadgeServer
-    "LOCAL", "LOCAL ONLY", "LOCAL NEWER", "VER DIFF" -> RommColors.BadgeLocal
+    "LOCAL", "LOCAL ONLY", "LOCAL NEWER", "VER DIFF", "PARTIAL", "HLE FALLBACK", "UNVERIFIED" -> RommColors.BadgeLocal
     "QUEUE", "QUEUED" -> RommColors.BadgeQueue
     "CONFLICT", "MISSING", "BIOS DIFF", "CORE MISSING" -> RommColors.BadgeConflict
     "OTHER" -> RommColors.BadgeOther

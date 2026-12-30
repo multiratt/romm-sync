@@ -47,6 +47,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -82,6 +84,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rommsync.app.BuildConfig
 import com.rommsync.app.data.BIOSEntryDTO
+import com.rommsync.app.data.BIOSOverviewDTO
+import com.rommsync.app.data.EmulatorReadinessDTO
 import com.rommsync.app.data.ConfigDTO
 import com.rommsync.app.data.ConfigPatchDTO
 import com.rommsync.app.data.RequiredCoreDTO
@@ -104,6 +108,7 @@ fun SettingsScreen(
     forceCleanRetroArchExit: Boolean,
     raMenuScale: String,
     biosEntries: List<Pair<BIOSEntryDTO, String>>,
+    biosOverview: BIOSOverviewDTO,
     requiredCores: List<RequiredCoreDTO>,
     logsText: String,
     raConfigFiles: List<RetroArchConfigFileDTO>,
@@ -125,6 +130,7 @@ fun SettingsScreen(
     onSyncSingleBios: (String) -> Unit,
     onUploadSingleBios: (String) -> Unit,
     onDeleteLocalBios: (String) -> Unit,
+    onImportBiosUri: (Uri, Int, Boolean, Boolean) -> Unit,
     onRefreshRaConfigs: () -> Unit,
     onSelectRaConfigFile: (String) -> Unit,
     onEditRaConfigText: (String) -> Unit,
@@ -188,6 +194,18 @@ fun SettingsScreen(
     val context = LocalContext.current
     val zipPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPickZipUri(uri)
+    }
+    var pendingBiosUploadPlatformId by remember { mutableIntStateOf(0) }
+    var showBiosUploadOptions by remember { mutableStateOf(false) }
+    var biosUploadToServer by remember { mutableStateOf(true) }
+    var biosAllowOverwrite by remember { mutableStateOf(false) }
+    var showCoresBiosHelp by remember { mutableStateOf(false) }
+    var expandedEmulatorCore by remember { mutableStateOf<String?>(null) }
+    val biosPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            onImportBiosUri(uri, pendingBiosUploadPlatformId, biosUploadToServer, biosAllowOverwrite)
+            pendingBiosUploadPlatformId = 0
+        }
     }
     val selectedRaFile = raConfigFiles.firstOrNull { it.path == selectedRaConfigPath }
     val isEditorModified = raConfigEditorText != raConfigLoadedText
@@ -338,6 +356,40 @@ fun SettingsScreen(
         )
     }
 
+
+    if (showBiosUploadOptions) {
+        AlertDialog(
+            onDismissRequest = { showBiosUploadOptions = false },
+            containerColor = RommColors.Surface,
+            title = { Text("Upload BIOS File", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Choose your own BIOS file (max 64 MB). Supported: .bin, .rom, .bios, .img, .pce, .sms, .gg, or neogeo.zip.",
+                        color = RommColors.TextMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { biosUploadToServer = !biosUploadToServer }) {
+                        Checkbox(checked = biosUploadToServer, onCheckedChange = { biosUploadToServer = it })
+                        Text("Also upload to RomM server", color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { biosAllowOverwrite = !biosAllowOverwrite }) {
+                        Checkbox(checked = biosAllowOverwrite, onCheckedChange = { biosAllowOverwrite = it })
+                        Text("Allow overwriting verified BIOS if checksum differs", color = RommColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showBiosUploadOptions = false
+                    biosPickerLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                }) { Text("Choose File") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBiosUploadOptions = false }) { Text("Cancel", color = RommColors.TextMuted) }
+            },
+        )
+    }
     if (showLogout) {
         ConfirmDialog(
             title = "Sign Out?",
@@ -599,108 +651,287 @@ fun SettingsScreen(
                 1 -> {
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Required Cores by Platform (${requiredCores.size})", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold)
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Cores & BIOS Status",
+                                        color = RommColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    val cTotal = if (biosOverview.coresTotal > 0) biosOverview.coresTotal else requiredCores.size
+                                    val cReady = if (biosOverview.coresTotal > 0) biosOverview.coresReady else requiredCores.count { it.inRetroArch || it.downloaded }
+                                    SyncBadgePill("CORES $cReady/$cTotal")
+                                    if (biosOverview.biosTotal > 0) {
+                                        SyncBadgePill("BIOS ${biosOverview.biosReady}/${biosOverview.biosTotal}")
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Button(
+                                        onClick = onSmartSyncAllBios,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp),
+                                    ) { Text("Sync BIOS", maxLines = 1, softWrap = false) }
+                                    OutlinedButton(
+                                        onClick = onSyncRequiredCores,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp),
+                                    ) { Text("Sync Cores", maxLines = 1, softWrap = false) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            pendingBiosUploadPlatformId = 0
+                                            showBiosUploadOptions = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp),
+                                    ) { Text("Upload BIOS", maxLines = 1, softWrap = false) }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = onDownloadAllAndroidCores,
+                                        enabled = requiredCores.isNotEmpty() || biosOverview.emulators.isNotEmpty(),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                    ) { Text("Download All Cores", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
+                                    if (selectedRetroArchPkg.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = onOpenRetroArch,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                        ) { Text("Open RetroArch", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
+                                    }
+                                }
                                 Text(
-                                    "Android blocks other apps from writing directly into RetroArch's private cores folder.\n• Fastest: Open RetroArch → Online Updater → Update Installed Cores\n• Or download .so here → RomM-Sync/cores/ → RetroArch → Load Core → Install or Restore a Core\n• Tap Sync Cores to scan RetroArch's installed cores directly (RetroArch will flash briefly for ~1s).",
-                                    color = RommColors.TextMuted,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    if (showCoresBiosHelp) "▾ How cores & BIOS work on Android" else "▸ How cores & BIOS work on Android",
+                                    color = RommColors.Primary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.clickable { showCoresBiosHelp = !showCoresBiosHelp },
                                 )
-                                if (requiredCores.isEmpty()) {
+                                if (showCoresBiosHelp) {
+                                    Text(
+                                        "• Cores (.so): Android blocks writing directly to RetroArch's private folder. Use RetroArch → Online Updater, or tap Download All Cores → RetroArch → Load Core → Install or Restore a Core.\n• BIOS files: Stored in shared RomM-Sync/bios/ (and mirrored to /sdcard/RetroArch). Upload or Sync BIOS works immediately without opening RetroArch.\n• Upload limits: Max 64 MB per file (.bin, .rom, .bios, .img, .pce, .sms, .gg, or neogeo.zip).",
+                                        color = RommColors.TextMuted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (biosOverview.emulators.isEmpty() && requiredCores.isEmpty()) {
                                     Text(
                                         "No platforms synced yet. Tap Sync (top right) to refresh your RomM platforms.",
                                         color = RommColors.BadgeLocal,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = onSyncRequiredCores,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
-                                    ) { Text("Sync Cores", maxLines = 1, softWrap = false) }
-                                    OutlinedButton(
-                                        onClick = onDownloadAllAndroidCores,
-                                        enabled = requiredCores.isNotEmpty(),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
-                                    ) { Text("Download All .so", maxLines = 1, softWrap = false) }
+                            }
+                        }
+                    }
+                    if (biosOverview.emulators.isNotEmpty()) {
+                        items(biosOverview.emulators, key = { it.coreName }) { emu ->
+                            val isExpanded = expandedEmulatorCore == emu.coreName
+                            val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
+                            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    // Header: Emulator name + version + overall readiness pill
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        val verTag = if (emu.localVersion.isNotBlank()) {
+                                            val v = if (emu.localVersion.startsWith("v", ignoreCase = true)) emu.localVersion else "v${emu.localVersion}"
+                                            " · $v"
+                                        } else ""
+                                        Text(
+                                            "${emu.displayName.ifBlank { emu.coreName }}$verTag",
+                                            color = RommColors.TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SyncBadgePill(emu.overallStatus.ifBlank { "PARTIAL" })
+                                    }
+                                    if (emu.platforms.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            emu.platforms.forEach { pName ->
+                                                PlatformBadgePill(pName.uppercase(), platformName = pName)
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = RommColors.Border.copy(alpha = 0.5f))
+                                    // CORE row
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("CORE", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+                                        Text(
+                                            emu.soFileName.ifBlank { emu.coreName },
+                                            color = RommColors.TextPrimary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SyncBadgePill(
+                                            when {
+                                                emu.inRetroArch -> "IN RA"
+                                                emu.downloaded -> "DOWNLOADED"
+                                                else -> "MISSING"
+                                            }
+                                        )
+                                        OutlinedButton(
+                                            onClick = { onDownloadAndroidCore(emu.coreName) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 30.dp),
+                                        ) {
+                                            Text(
+                                                if (emu.downloaded) "Re-download" else "Download",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                    // BIOS row
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("BIOS", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+                                        Text(
+                                            emu.biosSummary.ifBlank { if (emu.biosRequired) "Missing BIOS" else "Not required" },
+                                            color = RommColors.TextMuted,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SyncBadgePill(emu.biosStatus.ifBlank { "MISSING" })
+                                        if (emu.biosRequired) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    pendingBiosUploadPlatformId = emu.primaryPlatformId
+                                                    showBiosUploadOptions = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.heightIn(min = 30.dp),
+                                            ) {
+                                                Text("Upload", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    if (emu.biosEntries.isNotEmpty()) {
+                                        Text(
+                                            (if (isExpanded) "▾ " else "▸ ") + "Expected BIOS (${emu.biosReadyCount}/${emu.biosTotalCount})",
+                                            color = RommColors.Primary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.clickable {
+                                                expandedEmulatorCore = if (isExpanded) null else emu.coreName
+                                            },
+                                        )
+                                        if (isExpanded) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                                emu.biosEntries.forEach { b ->
+                                                    val raw = rawByName[b.fileName.lowercase()].orEmpty()
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(b.fileName, color = RommColors.TextPrimary, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            val meta = buildList {
+                                                                if (b.localSize > 0) add(formatSizeBytes(b.localSize))
+                                                                if (b.localVerified) add("Verified")
+                                                                else if (b.hasLocal && b.isKnownBios) add("Unverified")
+                                                                if (b.localCrc.isNotBlank()) add("CRC ${b.localCrc}")
+                                                            }.joinToString(" · ")
+                                                            if (meta.isNotBlank()) {
+                                                                Text(meta, color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            }
+                                                        }
+                                                        SyncBadgePill(b.status)
+                                                        if (raw.isNotBlank() && b.hasServer) {
+                                                            OutlinedButton(
+                                                                onClick = { onSyncSingleBios(raw) },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                            ) { Text("Pull", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                        }
+                                                        if (raw.isNotBlank() && b.hasLocal) {
+                                                            OutlinedButton(
+                                                                onClick = { onUploadSingleBios(raw) },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                            ) { Text("Push", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                            OutlinedButton(
+                                                                onClick = { onDeleteLocalBios(raw) },
+                                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                            ) { Text("Del", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                if (selectedRetroArchPkg.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = onOpenRetroArch,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-                                    ) { Text("Open RetroArch", maxLines = 1, softWrap = false) }
+                            }
+                        }
+                    } else {
+                        // Fallback if overview hasn't loaded yet
+                        items(requiredCores) { rc ->
+                            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                ) {
+                                    Text(rc.displayName.ifBlank { rc.coreName }, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    SyncBadgePill(rc.status.ifBlank { "SERVER" })
                                 }
                             }
                         }
                     }
-                    items(requiredCores) { rc ->
-                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (biosOverview.otherBios.isNotEmpty()) {
+                        item {
+                            Text("Other BIOS Files", color = RommColors.TextMuted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                        val rawByName = biosEntries.associate { it.first.fileName.lowercase() to it.second }
+                        items(biosOverview.otherBios) { b ->
+                            val raw = rawByName[b.fileName.lowercase()].orEmpty()
+                            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 ) {
-                                    val verTag = if (rc.localVersion.isNotBlank()) {
-                                        val v = if (rc.localVersion.startsWith("v", ignoreCase = true)) rc.localVersion else "v${rc.localVersion}"
-                                        " · $v"
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        "${rc.displayName.ifBlank { rc.coreName }}$verTag",
-                                        color = RommColors.TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    SyncBadgePill(
-                                        rc.status.ifBlank {
-                                            when {
-                                                rc.inRetroArch -> "IN RETROARCH"
-                                                rc.downloaded -> "DOWNLOADED"
-                                                else -> "SERVER"
-                                            }
-                                        }
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                        itemVerticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        rc.platforms.forEach { pName ->
-                                            PlatformBadgePill(pName.uppercase(), platformName = pName)
-                                        }
-                                        Text(
-                                            rc.soFileName,
-                                            color = RommColors.TextMuted,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onDownloadAndroidCore(rc.coreName) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 32.dp),
-                                    ) {
-                                        Text(
-                                            if (rc.downloaded) "Re-download" else "Download",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
+                                    Text(b.fileName, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    SyncBadgePill(b.status)
+                                    if (raw.isNotBlank() && b.hasLocal) {
+                                        OutlinedButton(
+                                            onClick = { onDeleteLocalBios(raw) },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 30.dp),
+                                        ) { Text("Del", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                                     }
                                 }
                             }
@@ -722,7 +953,11 @@ fun SettingsScreen(
                         ChoiceRow(
                             title = "BIOS Compatibility",
                             current = config.biosCompatMode,
-                            options = listOf("hle" to "HLE Default", "official" to "Official BIOS"),
+                            options = listOf(
+                                "auto" to "Auto (Prefer Official)",
+                                "official" to "Official (Force)",
+                                "hle" to "HLE (Force)",
+                            ),
                             onSelect = { onUpdateConfig(ConfigPatchDTO(biosCompatMode = it)) },
                         )
                     }
@@ -773,66 +1008,6 @@ fun SettingsScreen(
                             ),
                             onSelect = onSetRaMenuScale,
                         )
-                    }
-                    item {
-                        Button(
-                            onClick = onSmartSyncAllBios,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                        ) {
-                            Text("Smart Sync All BIOS", maxLines = 2, textAlign = TextAlign.Center)
-                        }
-                    }
-                    items(biosEntries) { (b, raw) ->
-                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    if (b.platformName.isNotBlank() || b.platformDir.isNotBlank()) {
-                                        PlatformBadgePill(
-                                            b.platformName.ifBlank { b.platformDir }.uppercase(),
-                                            platformDir = b.platformDir,
-                                            platformSlug = b.platformDir,
-                                            platformName = b.platformName,
-                                        )
-                                    }
-                                    Text(b.fileName, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    SyncBadgePill(b.status)
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (b.hasServer) {
-                                        OutlinedButton(
-                                            onClick = { onSyncSingleBios(raw) },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 36.dp),
-                                        ) {
-                                            Text("Pull", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
-                                        }
-                                    }
-                                    if (b.hasLocal) {
-                                        OutlinedButton(
-                                            onClick = { onUploadSingleBios(raw) },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 36.dp),
-                                        ) {
-                                            Text("Push", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { onDeleteLocalBios(raw) },
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 36.dp),
-                                        ) { Text("Del", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 2 -> {
@@ -1424,15 +1599,36 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (latestRelease?.notes?.isNotBlank() == true) {
+                    if (latestRelease != null && (latestRelease.shortNotes.isNotEmpty() || latestRelease.notes.isNotBlank())) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = RommColors.Surface),
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Release Notes (v${latestRelease.latestVersion})", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text(latestRelease.notes, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                    Text("What's New in v${latestRelease.latestVersion}", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    if (latestRelease.shortNotes.isNotEmpty()) {
+                                        latestRelease.shortNotes.forEach { bullet ->
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("•", color = RommColors.Primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                                Text(bullet, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    } else {
+                                        Text(latestRelease.notes.take(600), color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (latestRelease.releaseUrl.isNotBlank()) {
+                                        TextButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(latestRelease.releaseUrl)))
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("View Full Notes on GitHub", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1725,5 +1921,14 @@ private fun ChoiceRow(
                 }
             }
         }
+    }
+}
+
+
+private fun formatSizeBytes(bytes: Long): String {
+    return when {
+        bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> "${bytes / 1024L} KB"
+        else -> "$bytes B"
     }
 }

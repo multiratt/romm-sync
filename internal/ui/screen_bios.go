@@ -3,10 +3,13 @@ package ui
 import (
 	"context"
 	"fmt"
+	"image"
 	"image/color"
 	"strings"
 	"time"
 
+	"github.com/skip2/go-qrcode"
+	"romm-sync/internal/biosweb"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/syncer"
 	"romm-sync/internal/ui/gfx"
@@ -28,6 +31,12 @@ type biosState struct {
 	confirmAct  string
 	confirmText string
 	confirmWarn bool
+	overview    *syncer.BIOSOverview
+	qrOpen      bool
+	qrSrv       *biosweb.Server
+	qrURL       string
+	qrImg       image.Image
+	qrStatus    string
 }
 
 func (a *App) openBIOSCompat() {
@@ -50,10 +59,12 @@ func (a *App) refreshBIOSCompat() {
 		online := a.mgr.IsOnline()
 		biosList, err := a.mgr.BuildBIOSCatalog(ctx, online)
 		coreList, _ := a.mgr.BuildCoreCompatCatalog(ctx, online)
+		ov, _ := a.mgr.BuildBIOSOverview(ctx, rocknix.UserCoresDir, false, online)
 		a.mu.Lock()
 		if a.bios == s {
 			s.biosEntries = biosList
 			s.coreEntries = coreList
+			s.overview = ov
 			s.loading = false
 			if err != nil {
 				s.statusMsg = "Offline / server err: showing local BIOS & cores"
@@ -133,6 +144,12 @@ func (a *App) handleBIOSCompat(act Action) {
 	s := a.bios
 	if s == nil {
 		a.popScreen()
+		return
+	}
+	if s.qrOpen {
+		if act == ActionBack || act == ActionY || act == ActionConfirm {
+			a.stopBIOSWebUpload(s)
+		}
 		return
 	}
 	if s.confirmAct != "" {
@@ -215,6 +232,7 @@ func (a *App) handleBIOSCompat(act Action) {
 	visible := a.biosVisibleRows()
 	switch act {
 	case ActionBack:
+		a.stopBIOSWebUpload(s)
 		a.popScreen()
 	case ActionL1, ActionR1:
 		s.tab = 1 - s.tab
@@ -268,7 +286,7 @@ func (a *App) handleBIOSCompat(act Action) {
 	case ActionX:
 		if s.tab == 1 {
 			s.confirmAct = "update_all_cores"
-			s.confirmText = "Update ALL platform cores from Libretro Buildbot (linux/aarch64) to match Android RetroArch?"
+			s.confirmText = "Download All Cores from Libretro Buildbot (linux/aarch64)?"
 			s.confirmWarn = false
 			return
 		}
@@ -287,22 +305,10 @@ func (a *App) handleBIOSCompat(act Action) {
 			return
 		}
 		s.confirmAct = "sync_all"
-		s.confirmText = fmt.Sprintf("Smart 2-Way Sync (%s): download %d from server, upload/replace %d to server? (Local files backed up.)", a.cfg.BIOSSyncMode, dlCnt, upCnt)
+		s.confirmText = fmt.Sprintf("Sync BIOS (%s): download %d from server, upload/replace %d to server? (Local files backed up.)", a.cfg.BIOSSyncMode, dlCnt, upCnt)
 		s.confirmWarn = false
 	case ActionY:
-		cnt := 0
-		for _, e := range s.biosEntries {
-			if e.Status == syncer.BIOSLocalOnly && e.PlatformID > 0 {
-				cnt++
-			}
-		}
-		if cnt == 0 {
-			a.showToast("No uploadable local-only BIOS found", colMuted, 2*time.Second)
-			return
-		}
-		s.confirmAct = "upload_all"
-		s.confirmText = fmt.Sprintf("Upload %d local-only BIOS file(s) to RomM Firmware so other devices can sync them?", cnt)
-		s.confirmWarn = false
+		a.startBIOSWebUpload(s)
 	}
 }
 
@@ -460,7 +466,11 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 	}
 	c.FillRoundRect(16, 52, c.W-32, 28, 7, colPanel)
 	c.StrokeRoundRect(16, 52, c.W-32, 28, 7, colBorder)
-	summary := fmt.Sprintf("RetroArch: %s   |   RomM: %s   |   BIOS Match: %d / %d", raVer, srvVer, okCnt, len(s.biosEntries))
+	coresTxt := "-"
+	if s.overview != nil {
+		coresTxt = fmt.Sprintf("%d/%d", s.overview.CoresReady, s.overview.CoresTotal)
+	}
+	summary := fmt.Sprintf("RA: %s  |  Cores: %s  |  BIOS Match: %d/%d", raVer, coresTxt, okCnt, len(s.biosEntries))
 	c.DrawTextClipped(26, 70, c.W-52, summary, 11.5, true, colAccent)
 
 	// Tab bar
@@ -540,9 +550,12 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 		c.DrawTextClipped(mx+20, my+128, mw-40, "A: Confirm    B: Cancel", 12, true, colAccent)
 	}
 
-	footer := "L1/R1: Tab  A: Actions  X: Sync All  Y: Upload Local  B: Back"
+	if s.qrOpen {
+		a.renderBIOSQRModal(c, s)
+	}
+	footer := "L1/R1: Tab  A: Actions  X: Sync BIOS  Y: QR Upload  B: Back"
 	if s.tab == 1 {
-		footer = "A: Update Core  X: Update All Cores  L1/R1: Switch Tab  B: Back"
+		footer = "A: Update Core  X: Download All Cores  Y: QR Upload  B: Back"
 	}
 	a.drawFooter(footer)
 }
@@ -667,6 +680,27 @@ func (a *App) renderCoresTab(c *gfx.Canvas, top int) {
 		sw := a.fonts.MeasureWidth(e.Status, 8.5, true) + 12
 		c.DrawTextClipped(26, y+18, listW-sw-20, e.Core, 12.5, true, colText)
 		c.DrawPill(16+listW-sw-6, y+7, e.Status, sbg, sfg, 8.5)
+		if s.overview != nil {
+			for _, oe := range s.overview.Emulators {
+				if strings.EqualFold(oe.CoreName, e.Core) {
+					bTag := "BIOS:" + oe.BIOSStatus
+					bbg, bfg := colCard, colMuted
+					switch oe.BIOSStatus {
+					case "READY", "NOT REQUIRED":
+						bbg, bfg = colSuccess, colText
+					case "HLE FALLBACK", "UNVERIFIED", "LOCAL ONLY":
+						bbg, bfg = colWarnDim, colWarn
+					case "MISSING", "BIOS DIFF":
+						bbg, bfg = colDanger, colText
+					case "SERVER ONLY":
+						bbg, bfg = colCardSel, colAccent
+					}
+					bw := a.fonts.MeasureWidth(bTag, 8, true) + 10
+					c.DrawPill(16+listW-sw-bw-12, y+7, bTag, bbg, bfg, 8)
+					break
+				}
+			}
+		}
 		lv := e.LocalVersion
 		if lv == "" {
 			lv = "?"
@@ -705,4 +739,72 @@ func nonEmptyOrDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func (a *App) startBIOSWebUpload(s *biosState) {
+	a.stopBIOSWebUpload(s)
+	srv, err := biosweb.Start(a.mgr, rocknix.UserCoresDir, func(res syncer.BIOSImportResult) {
+		a.mu.Lock()
+		if a.bios == s {
+			status := "Saved " + res.FileName
+			if res.Verified {
+				status += " (verified)"
+			} else if res.ServerWarning != "" {
+				status += " (local only)"
+			}
+			s.qrStatus = status
+			a.dirty = true
+		}
+		a.mu.Unlock()
+		a.refreshBIOSCompat()
+	})
+	if err != nil {
+		a.showToast("QR upload error: "+err.Error(), colDanger, 4*time.Second)
+		return
+	}
+	var img image.Image
+	if q, qErr := qrcode.New(srv.URL(), qrcode.Medium); qErr == nil {
+		img = q.Image(220)
+	}
+	s.qrSrv = srv
+	s.qrURL = srv.URL()
+	s.qrImg = img
+	s.qrStatus = "Waiting for file... (max 64 MB)"
+	s.qrOpen = true
+	a.dirty = true
+}
+
+func (a *App) stopBIOSWebUpload(s *biosState) {
+	if s.qrSrv != nil {
+		srv := s.qrSrv
+		s.qrSrv = nil
+		go func() { _ = srv.Close() }()
+	}
+	s.qrOpen = false
+	s.qrURL = ""
+	s.qrImg = nil
+	s.qrStatus = ""
+	a.dirty = true
+}
+
+func (a *App) renderBIOSQRModal(c *gfx.Canvas, s *biosState) {
+	c.FillRect(0, 0, c.W, c.H, colOverlay)
+	mw := minInt(480, c.W-36)
+	mh := minInt(340, c.H-40)
+	mx := (c.W - mw) / 2
+	my := (c.H - mh) / 2
+	c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
+	c.StrokeRoundRect(mx, my, mw, mh, 12, colAccent)
+	c.DrawTextClipped(mx+18, my+28, mw-36, "Upload BIOS via QR / Web", 15, true, colAccent)
+	qrSize := minInt(172, mh-138)
+	if s.qrImg != nil {
+		qx := mx + (mw-qrSize)/2
+		qy := my + 40
+		c.FillRoundRect(qx-6, qy-6, qrSize+12, qrSize+12, 8, colText)
+		c.BlitImageFit(s.qrImg, qx, qy, qrSize, qrSize)
+	}
+	ty := my + 48 + qrSize + 14
+	c.DrawWrappedText(mx+18, ty, mw-36, 2, s.qrURL, 10, false, colText)
+	c.DrawTextClipped(mx+18, my+mh-40, mw-36, s.qrStatus, 10.5, true, colWarn)
+	c.DrawTextClipped(mx+18, my+mh-18, mw-36, "A / B / Y: Close & Stop Server", 10.5, false, colMuted)
 }
