@@ -172,6 +172,7 @@ fun SettingsScreen(
     onToggleInputProfileLock: () -> Unit = {},
     onUpdateInputProfile: ((AndroidInputProfile) -> AndroidInputProfile) -> Unit = {},
     onResetInputProfile: () -> Unit = {},
+    onDeleteInputProfile: () -> Unit = {},
     onStartNavCapture: (String) -> Unit = {},
     onCancelNavCapture: () -> Unit = {},
     onClearNavBinding: (String) -> Unit = {},
@@ -185,6 +186,7 @@ fun SettingsScreen(
     var showResetSessionConfirm by remember { mutableStateOf(false) }
     var showNewConfigDialog by remember { mutableStateOf(false) }
     var showDeleteConfigConfirm by remember { mutableStateOf(false) }
+    var showDeleteProfileConfirm by remember { mutableStateOf(false) }
     var raFilterQuery by rememberSaveable { mutableStateOf("") }
     var showRaFilter by rememberSaveable { mutableStateOf(false) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -388,6 +390,19 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showBiosUploadOptions = false }) { Text("Cancel", color = RommColors.TextMuted) }
             },
+        )
+    }
+    if (showDeleteProfileConfirm) {
+        ConfirmDialog(
+            title = "Delete Controller Profile?",
+            message = "Delete profile '$editingInputProfileKey' and revert to default/auto-match?",
+            confirmText = "Delete",
+            destructive = true,
+            onConfirm = {
+                showDeleteProfileConfirm = false
+                onDeleteInputProfile()
+            },
+            onDismiss = { showDeleteProfileConfirm = false },
         )
     }
     if (showLogout) {
@@ -665,9 +680,15 @@ fun SettingsScreen(
                                     )
                                     val cTotal = if (biosOverview.coresTotal > 0) biosOverview.coresTotal else requiredCores.size
                                     val cReady = if (biosOverview.coresTotal > 0) biosOverview.coresReady else requiredCores.count { it.inRetroArch || it.downloaded }
-                                    SyncBadgePill("CORES $cReady/$cTotal")
+                                    SyncBadgePill(
+                                        "CORES $cReady/$cTotal",
+                                        overrideColor = if (cTotal > 0 && cReady >= cTotal) RommColors.BadgeSync else RommColors.BadgeLocal,
+                                    )
                                     if (biosOverview.biosTotal > 0) {
-                                        SyncBadgePill("BIOS ${biosOverview.biosReady}/${biosOverview.biosTotal}")
+                                        SyncBadgePill(
+                                            "BIOS ${biosOverview.biosReady}/${biosOverview.biosTotal}",
+                                            overrideColor = if (biosOverview.biosReady >= biosOverview.biosTotal) RommColors.BadgeSync else RommColors.BadgeLocal,
+                                        )
                                     }
                                 }
                                 FlowRow(
@@ -769,32 +790,24 @@ fun SettingsScreen(
                                         }
                                     }
                                     HorizontalDivider(color = RommColors.Border.copy(alpha = 0.5f))
-                                    // CORE row
+                                    // Compact CORE row (filename moved inside Details)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text("CORE", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-                                        Text(
-                                            emu.soFileName.ifBlank { emu.coreName },
-                                            color = RommColors.TextPrimary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        Text("CORE", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         SyncBadgePill(
                                             when {
-                                                emu.inRetroArch -> "IN RA"
+                                                emu.inRetroArch -> "IN RETROARCH"
                                                 emu.downloaded -> "DOWNLOADED"
                                                 else -> "MISSING"
                                             }
                                         )
                                         OutlinedButton(
                                             onClick = { onDownloadAndroidCore(emu.coreName) },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 30.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.heightIn(min = 28.dp),
                                         ) {
                                             Text(
                                                 if (emu.downloaded) "Re-download" else "Download",
@@ -804,21 +817,13 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    // BIOS row
+                                    // Compact BIOS row (status summary moved inside Details)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text("BIOS", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-                                        Text(
-                                            emu.biosSummary.ifBlank { if (emu.biosRequired) "Missing BIOS" else "Not required" },
-                                            color = RommColors.TextMuted,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        Text("BIOS", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                         SyncBadgePill(emu.biosStatus.ifBlank { "MISSING" })
                                         if (emu.biosRequired) {
                                             OutlinedButton(
@@ -826,16 +831,21 @@ fun SettingsScreen(
                                                     pendingBiosUploadPlatformId = emu.primaryPlatformId
                                                     showBiosUploadOptions = true
                                                 },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.heightIn(min = 30.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.heightIn(min = 28.dp),
                                             ) {
                                                 Text("Upload", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
-                                    if (emu.biosEntries.isNotEmpty()) {
+                                    run {
+                                        val detailsLabel = if (emu.biosRequired) {
+                                            "Expected Core & BIOS (${emu.biosReadyCount}/${emu.biosTotalCount} BIOS)"
+                                        } else {
+                                            "Core Details"
+                                        }
                                         Text(
-                                            (if (isExpanded) "▾ " else "▸ ") + "Expected BIOS (${emu.biosReadyCount}/${emu.biosTotalCount})",
+                                            (if (isExpanded) "▾ " else "▸ ") + detailsLabel,
                                             color = RommColors.Primary,
                                             style = MaterialTheme.typography.labelSmall,
                                             modifier = Modifier.clickable {
@@ -844,6 +854,28 @@ fun SettingsScreen(
                                         )
                                         if (isExpanded) {
                                             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            emu.soFileName.ifBlank { emu.coreName },
+                                                            color = RommColors.TextPrimary,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        if (emu.localVersion.isNotBlank()) {
+                                                            Text("Version: ${emu.localVersion}", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                    SyncBadgePill(if (emu.inRetroArch) "IN RETROARCH" else if (emu.downloaded) "DOWNLOADED" else "MISSING")
+                                                }
                                                 emu.biosEntries.forEach { b ->
                                                     val raw = rawByName[b.fileName.lowercase()].orEmpty()
                                                     Row(
@@ -950,16 +982,35 @@ fun SettingsScreen(
                         )
                     }
                     item {
-                        ChoiceRow(
-                            title = "BIOS Compatibility",
-                            current = config.biosCompatMode,
-                            options = listOf(
-                                "auto" to "Auto (Prefer Official)",
-                                "official" to "Official (Force)",
-                                "hle" to "HLE (Force)",
-                            ),
-                            onSelect = { onUpdateConfig(ConfigPatchDTO(biosCompatMode = it)) },
-                        )
+                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = RommColors.Surface)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("BIOS Compatibility", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf("auto" to "Auto", "official" to "Official", "hle" to "HLE").forEach { (k, label) ->
+                                        val selected = config.biosCompatMode == k || (k == "auto" && config.biosCompatMode.isBlank())
+                                        if (selected) {
+                                            Button(
+                                                onClick = { onUpdateConfig(ConfigPatchDTO(biosCompatMode = k)) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                            ) { Text(label, maxLines = 1, softWrap = false) }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { onUpdateConfig(ConfigPatchDTO(biosCompatMode = k)) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                                            ) { Text(label, maxLines = 1, softWrap = false) }
+                                        }
+                                    }
+                                }
+                                val compatDesc = when (config.biosCompatMode) {
+                                    "official" -> "Always requests official BIOS. Cores may still fall back to HLE if no BIOS file exists."
+                                    "hle" -> "Always uses built-in HLE emulation, even if BIOS files are installed."
+                                    else -> "Uses official BIOS when found; falls back to HLE or matches legacy HLE states."
+                                }
+                                Text(compatDesc, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                     item {
                         ChoiceRow(
@@ -1422,19 +1473,12 @@ fun SettingsScreen(
                                     onUpdateInputProfile { it.copy(overrideInGame = checked) }
                                 }
                                 if (activeProf.overrideInGame) {
-                                    Text("D-Pad Mode", color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("hat" to "Hat (Default)", "keys" to "KeyEvent (19-22)", "analog_left" to "Left Stick").forEach { (dm, label) ->
-                                            if (activeProf.dpadMode == dm) {
-                                                Button(onClick = { onUpdateInputProfile { it.copy(dpadMode = dm) } }, modifier = Modifier.heightIn(min = 32.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                                                    Text(label, fontSize = 11.sp)
-                                                }
-                                            } else {
-                                                OutlinedButton(onClick = { onUpdateInputProfile { it.copy(dpadMode = dm) } }, modifier = Modifier.heightIn(min = 32.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                                                    Text(label, fontSize = 11.sp)
-                                                }
-                                            }
-                                        }
+                                    SwitchRow(
+                                        "Left Analog as D-Pad",
+                                        "D-Pad Hat vs KeyEvent is auto-detected when you bind D-Pad below. Turn ON to map the left stick to D-Pad as well.",
+                                        activeProf.dpadMode.equals("analog_left", ignoreCase = true),
+                                    ) { checked ->
+                                        onUpdateInputProfile { it.copy(dpadMode = if (checked) "analog_left" else "hat") }
                                     }
                                 }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1446,6 +1490,15 @@ fun SettingsScreen(
                                     }
                                     OutlinedButton(onClick = onResetInputProfile, modifier = Modifier.heightIn(min = 36.dp)) {
                                         Text("Reset", fontSize = 12.sp)
+                                    }
+                                    if (editingInputProfileKey != GamepadSupport.DEFAULT_PROFILE_KEY) {
+                                        OutlinedButton(
+                                            onClick = { showDeleteProfileConfirm = true },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RommColors.BadgeConflict),
+                                            modifier = Modifier.heightIn(min = 36.dp),
+                                        ) {
+                                            Text("Delete", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }

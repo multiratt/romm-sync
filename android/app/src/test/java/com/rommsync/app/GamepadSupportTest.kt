@@ -111,4 +111,35 @@ class GamepadSupportTest {
         assertFalse(diag.lowercase().contains("token"))
         assertFalse(diag.lowercase().contains("password"))
     }
+
+    @Test
+    fun sourceDrivenDpadBindingsAutoDetectHatVsKeyEvent() {
+        val hatBound = AndroidInputProfile(
+            overrideInGame = true,
+            navMap = mapOf(
+                "up" to KeyEvent.KEYCODE_DPAD_UP,
+                "down" to KeyEvent.KEYCODE_DPAD_DOWN,
+                "left" to KeyEvent.KEYCODE_DPAD_LEFT,
+                "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+            ),
+            navSources = mapOf(
+                "up" to "Motion/HAT_Y(-1.00)",
+                "down" to "Motion/HAT_Y(1.00)",
+                "left" to "Motion/HAT_X(-1.00)",
+                "right" to "Motion/HAT_X(1.00)",
+            ),
+        )
+        val outHat = GamepadSupport.buildRetroArchAndroidInputLines(hatBound, "xbox")
+        assertTrue(outHat.contains("input_player1_up_btn = \"h0up\""))
+        assertTrue(outHat.contains("input_player1_down_btn = \"h0down\""))
+
+        val keyBound = AndroidInputProfile(
+            overrideInGame = true,
+            navMap = mapOf("up" to KeyEvent.KEYCODE_DPAD_UP, "down" to KeyEvent.KEYCODE_DPAD_DOWN),
+            navSources = mapOf("up" to "KeyEvent", "down" to "KeyEvent"),
+        )
+        val outKey = GamepadSupport.buildRetroArchAndroidInputLines(keyBound, "xbox")
+        assertTrue(outKey.contains("input_player1_up_btn = \"19\""))
+        assertTrue(outKey.contains("input_player1_down_btn = \"20\""))
+    }
 }

@@ -440,6 +440,7 @@ fun AdaptiveAppShell(
                         onToggleInputProfileLock = { vm.toggleInputProfileLock() },
                         onUpdateInputProfile = { updater -> vm.updateEditingInputProfile(updater) },
                         onResetInputProfile = { vm.resetEditingInputProfile() },
+                        onDeleteInputProfile = { vm.deleteEditingInputProfile() },
                         onStartNavCapture = { vm.startNavCapture(it) },
                         onCancelNavCapture = { vm.cancelNavCapture() },
                         onClearNavBinding = { vm.clearNavBinding(it) },

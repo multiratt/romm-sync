@@ -76,9 +76,9 @@ fun playActionLabel(prefix: String, playButtonMode: String): String =
     "$prefix (${playModeShortLabel(playButtonMode)})"
 
 @Composable
-fun SyncBadgePill(label: String, modifier: Modifier = Modifier) {
+fun SyncBadgePill(label: String, modifier: Modifier = Modifier, overrideColor: Color? = null) {
     val clean = label.trim().ifBlank { return }
-    val color = badgeColor(clean)
+    val color = overrideColor ?: badgeColor(clean)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))

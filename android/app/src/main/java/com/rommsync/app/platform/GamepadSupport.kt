@@ -63,6 +63,10 @@ object GamepadSupport {
         NavActionSpec("start", "Start"),
         NavActionSpec("select", "Select"),
         NavActionSpec("guide", "Guide / Menu"),
+        NavActionSpec("up", "D-Pad Up"),
+        NavActionSpec("down", "D-Pad Down"),
+        NavActionSpec("left", "D-Pad Left"),
+        NavActionSpec("right", "D-Pad Right"),
     )
 
     fun clampIndex(current: Int, delta: Int, size: Int): Int {
@@ -158,6 +162,10 @@ object GamepadSupport {
             "start" -> KeyEvent.KEYCODE_BUTTON_START
             "select" -> KeyEvent.KEYCODE_BUTTON_SELECT
             "guide" -> KeyEvent.KEYCODE_BUTTON_MODE
+            "up" -> KeyEvent.KEYCODE_DPAD_UP
+            "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+            "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+            "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
             else -> CLEARED_KEYCODE
         }
     }
@@ -188,6 +196,7 @@ object GamepadSupport {
 
     fun actionForKeyCode(keyCode: Int, profile: AndroidInputProfile, layout: String): String? {
         for (spec in navActionSpecs) {
+            if (spec.key == "up" || spec.key == "down" || spec.key == "left" || spec.key == "right") continue
             val code = effectiveKeyCodeForAction(profile, spec.key, layout)
             if (code > 0 && code == keyCode) {
                 return spec.key
@@ -349,27 +358,29 @@ object GamepadSupport {
             out += "input_menu_toggle_btn = \"$guideCode\""
         }
 
-        // D-Pad mode (hat default works across modern BT controllers; keys/analog_left for edge cases).
-        when (profile.dpadMode.lowercase().trim()) {
-            "keys" -> {
-                out += "input_player1_up_btn = \"${KeyEvent.KEYCODE_DPAD_UP}\""
-                out += "input_player1_down_btn = \"${KeyEvent.KEYCODE_DPAD_DOWN}\""
-                out += "input_player1_left_btn = \"${KeyEvent.KEYCODE_DPAD_LEFT}\""
-                out += "input_player1_right_btn = \"${KeyEvent.KEYCODE_DPAD_RIGHT}\""
+        // Source-driven D-Pad: auto-selects Hat (h0*) vs KeyEvent (19-22) from captured bind source,
+        // falling back to legacy profile.dpadMode when unbound.
+        val legacyKeys = profile.dpadMode.equals("keys", ignoreCase = true)
+        fun emitDpad(dir: String, fallbackKey: Int) {
+            val code = effectiveKeyCodeForAction(profile, dir, layout)
+            if (code == CLEARED_KEYCODE) {
+                out += "input_player1_${dir}_btn = \"nul\""
+                return
             }
-            "analog_left" -> {
-                out += "input_player1_up_btn = \"h0up\""
-                out += "input_player1_down_btn = \"h0down\""
-                out += "input_player1_left_btn = \"h0left\""
-                out += "input_player1_right_btn = \"h0right\""
-                out += "input_player1_analog_dpad_mode = \"1\""
+            val src = profile.navSources[dir].orEmpty()
+            when {
+                src.startsWith("Motion/HAT") -> out += "input_player1_${dir}_btn = \"h0$dir\""
+                src == "KeyEvent" -> out += "input_player1_${dir}_btn = \"$code\""
+                legacyKeys -> out += "input_player1_${dir}_btn = \"$fallbackKey\""
+                else -> out += "input_player1_${dir}_btn = \"h0$dir\""
             }
-            else -> {
-                out += "input_player1_up_btn = \"h0up\""
-                out += "input_player1_down_btn = \"h0down\""
-                out += "input_player1_left_btn = \"h0left\""
-                out += "input_player1_right_btn = \"h0right\""
-            }
+        }
+        emitDpad("up", KeyEvent.KEYCODE_DPAD_UP)
+        emitDpad("down", KeyEvent.KEYCODE_DPAD_DOWN)
+        emitDpad("left", KeyEvent.KEYCODE_DPAD_LEFT)
+        emitDpad("right", KeyEvent.KEYCODE_DPAD_RIGHT)
+        if (profile.dpadMode.equals("analog_left", ignoreCase = true)) {
+            out += "input_player1_analog_dpad_mode = \"1\""
         }
         out += "input_player1_l_x_plus_axis = \"+0\""
         out += "input_player1_l_x_minus_axis = \"-0\""

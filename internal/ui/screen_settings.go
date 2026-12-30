@@ -197,12 +197,12 @@ func (a *App) settingsItems() []settingItem {
 	case "latest_state_local":
 		playBtnVal = "Latest Local State"
 	}
-	biosCompatVal := "Auto (Prefer Official)"
+	biosCompatVal := "Auto"
 	switch a.cfg.BIOSCompatMode {
 	case "official":
-		biosCompatVal = "Official (Force)"
+		biosCompatVal = "Official"
 	case "hle":
-		biosCompatVal = "HLE (Force)"
+		biosCompatVal = "HLE"
 	}
 	conflictVal := "Newest"
 	if a.cfg.SyncPolicy == "manual" {

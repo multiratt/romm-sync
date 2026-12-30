@@ -1002,6 +1002,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteEditingInputProfile() {
+        _state.update { cur ->
+            val key = cur.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
+            if (key == GamepadSupport.DEFAULT_PROFILE_KEY) {
+                return@update cur.copy(snackbarMessage = "Default profile cannot be deleted")
+            }
+            val nextMap = cur.inputProfiles - key
+            val nextMode = if (cur.activeInputProfileMode == key) "" else cur.activeInputProfileMode
+            saveInputProfilesLocked(nextMap, nextMode)
+            val nextState = cur.copy(
+                inputProfiles = nextMap,
+                activeInputProfileMode = nextMode,
+                editingInputProfileKey = GamepadSupport.DEFAULT_PROFILE_KEY,
+                snackbarMessage = "Deleted profile '$key'",
+            )
+            syncAndroidInputOverridesAsync(nextState)
+            logInputEvent("profile deleted key=\"$key\"")
+            nextState
+        }
+    }
+
     fun clearNavBinding(actionKey: String) {
         updateEditingInputProfile { prof ->
             prof.copy(
