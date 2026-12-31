@@ -427,6 +427,8 @@ fun AdaptiveAppShell(
                         updateDownloadDetail = ui.updateDownloadDetail,
                         downloadedApkPath = ui.downloadedApkPath,
                         needsInstallPermission = ui.needsInstallPermission,
+                        localRomCount = ui.dashboard.downloadedCount,
+                        onScanLocalLibrary = { vm.scanLocalLibrary() },
                         onCheckUpdates = { vm.checkForUpdates(manual = true) },
                         onDownloadInstallUpdate = { info -> vm.downloadAndInstallUpdate(info) },
                         onInstallDownloadedApk = { vm.installDownloadedApk() },

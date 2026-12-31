@@ -341,6 +341,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val rec = RommCoreRepository.listRecentGames(30)
                 val conflicts = RommCoreRepository.listConflicts()
                 val dash = RommCoreRepository.getDashboard()
+                val cur = _state.value
+                val platRoute = cur.backStack.lastOrNull { it is SubRoute.PlatformGames } as? SubRoute.PlatformGames
+                val platRoms = if (platRoute != null) RommCoreRepository.listRoms(platformId = platRoute.platform.id) else cur.platformRoms
+                val searchRes = if (cur.searchQuery.isNotBlank()) RommCoreRepository.listRoms(query = cur.searchQuery) else cur.searchResults
                 _state.update {
                     it.copy(
                         platforms = plats,
@@ -348,6 +352,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         recentGames = rec,
                         conflicts = conflicts,
                         dashboard = dash,
+                        platformRoms = platRoms,
+                        searchResults = searchRes,
                     )
                 }
             }
@@ -418,6 +424,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         snackbarMessage = "Signed out",
                     )
                 }
+            }
+        }
+    }
+
+    fun scanLocalLibrary() {
+        viewModelScope.launch {
+            _state.update { it.copy(busyMessage = "Scanning local ROM folders...") }
+            runCatching {
+                val sum = RommCoreRepository.scanLocalLibrary { msg ->
+                    _state.update { it.copy(busyMessage = msg) }
+                }
+                refreshLists()
+                _state.value.activeDetail?.let { openGameDetail(it.id, pushRoute = false) }
+                _state.update {
+                    it.copy(
+                        busyMessage = null,
+                        snackbarMessage = "Local library: ${sum.linked} linked, ${sum.pruned} pruned (${sum.localTotal} local)",
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Local scan failed: ${err.message}") }
             }
         }
     }

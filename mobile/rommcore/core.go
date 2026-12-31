@@ -542,14 +542,43 @@ func (e *Engine) GetDashboardStatusJSON() (string, error) {
 	})
 }
 
+func (e *Engine) localPlatDirs() map[int]string {
+	plats, _ := e.store.ListPlatforms()
+	m := make(map[int]string, len(plats))
+	for _, p := range plats {
+		m[p.ID] = emu.ResolvePlatformDir(p.Slug, p.FSSlug, e.cfg.PlatformOverrides)
+	}
+	return m
+}
+
+func (e *Engine) ScanLocalLibraryJSON(listener ProgressListener) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	sum := e.dl.ScanAndSyncLocalRoms(ctx, e.localPlatDirs(), func(msg string) {
+		if listener != nil {
+			listener.OnProgress("local_scan", -1, -1, msg)
+		}
+	})
+	return marshalJSON(sum)
+}
+
 func (e *Engine) RefreshCatalog(listener ProgressListener) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	return e.mgr.RefreshCatalog(ctx, func(msg string) {
+	err := e.mgr.RefreshCatalog(ctx, func(msg string) {
 		if listener != nil {
 			listener.OnProgress("catalog", -1, -1, msg)
 		}
 	})
+	if err != nil {
+		return err
+	}
+	_ = e.dl.ScanAndSyncLocalRoms(ctx, e.localPlatDirs(), func(msg string) {
+		if listener != nil {
+			listener.OnProgress("local_scan", -1, -1, msg)
+		}
+	})
+	return nil
 }
 
 func (e *Engine) ListPlatformsJSON() (string, error) {
@@ -1000,6 +1029,11 @@ func (e *Engine) SyncAll(listener ProgressListener) (string, error) {
 	res := e.mgr.SyncAll(ctx, func(msg string) {
 		if listener != nil {
 			listener.OnProgress("sync", -1, -1, msg)
+		}
+	})
+	_ = e.dl.ScanAndSyncLocalRoms(ctx, e.localPlatDirs(), func(msg string) {
+		if listener != nil {
+			listener.OnProgress("local_scan", -1, -1, msg)
 		}
 	})
 	return marshalJSON(fromSyncResult(res))

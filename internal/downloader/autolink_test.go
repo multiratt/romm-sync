@@ -70,3 +70,44 @@ func TestAutoLinkMatchingLocalRom(t *testing.T) {
 		t.Fatalf("expected no link and empty files, got linked=%v lr=%+v files=%d", linked3, lr3, len(files3))
 	}
 }
+
+func TestScanAndSyncLocalRoms(t *testing.T) {
+	dl, st, romsDir := newTestDownloaderEnv(t, http.NotFoundHandler())
+	gbcDir := filepath.Join(romsDir, "gbc")
+	if err := os.MkdirAll(gbcDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	matchPath := filepath.Join(gbcDir, "031 Pac-Man.gbc")
+	if err := os.WriteFile(matchPath, make([]byte, 32768), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := st.UpsertPlatforms([]store.Platform{
+		{ID: 1, Slug: "gbc", Name: "GBC"},
+		{ID: 2, Slug: "psx", Name: "PSX"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertRoms([]store.Rom{
+		{ID: 270, PlatformID: 1, PlatformSlug: "gbc", Name: "Pac-Man", FSName: "031 Pac-Man.gbc", FSSizeBytes: 32768, Files: []store.RomFileInfo{{ID: 1, FileName: "031 Pac-Man.gbc", FileSizeBytes: 32768}}},
+		{ID: 271, PlatformID: 1, PlatformSlug: "gbc", Name: "Gone", FSName: "gone.gbc", FSSizeBytes: 32768},
+		{ID: 272, PlatformID: 2, PlatformSlug: "psx", Name: "Unmounted", FSName: "unmounted.pbp", FSSizeBytes: 1024},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 271, PlatformDir: "gbc", LocalPath: filepath.Join(gbcDir, "gone.gbc"), RomStem: "gone"})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 272, PlatformDir: "psx", LocalPath: filepath.Join(romsDir, "psx", "unmounted.pbp"), RomStem: "unmounted"})
+
+	sum := dl.ScanAndSyncLocalRoms(t.Context(), map[int]string{1: "gbc", 2: "psx"}, nil)
+	if sum.Linked != 1 || sum.Pruned != 1 || sum.LocalTotal != 2 {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	if lr, _ := st.GetLocalRom(270); lr == nil || lr.LocalPath != matchPath {
+		t.Fatalf("expected rom 270 linked, got %+v", lr)
+	}
+	if lr, _ := st.GetLocalRom(271); lr != nil {
+		t.Fatalf("expected stale rom 271 pruned, got %+v", lr)
+	}
+	if lr, _ := st.GetLocalRom(272); lr == nil {
+		t.Fatalf("must not prune rom 272 when platform dir is missing/unmounted")
+	}
+}

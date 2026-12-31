@@ -149,6 +149,8 @@ fun SettingsScreen(
     onChangeZipImportMode: (String) -> Unit,
     onConfirmZipImport: () -> Unit,
     onDismissZipImport: () -> Unit,
+    localRomCount: Int = 0,
+    onScanLocalLibrary: () -> Unit = {},
     onRefreshLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     latestRelease: ReleaseInfoDTO?,
@@ -699,6 +701,30 @@ fun SettingsScreen(
                     item {
                         SwitchRow("Extract Archives", "Auto-extract .zip/.7z ROMs (except Arcade)", config.extractArchives) {
                             onUpdateConfig(ConfigPatchDTO(extractArchives = it))
+                        }
+                    }
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = RommColors.SurfaceVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Refresh Local Library", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Scan device ROM folders to link matching files & prune missing ones ($localRomCount local)",
+                                        color = RommColors.TextMuted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                OutlinedButton(onClick = onScanLocalLibrary) {
+                                    Text("Refresh")
+                                }
+                            }
                         }
                     }
                 }

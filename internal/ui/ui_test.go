@@ -260,7 +260,7 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	app.render()
 	// Tab 0: Sync (non-overlapping Auto-Sync controls + Conflict Resolution)
 	syncItems := app.settingsItems()
-	if len(syncItems) != 8 || syncItems[0].id != "auto_sync_startup" || syncItems[1].id != "auto_sync_reconnect" || syncItems[2].id != "auto_sync_play" || syncItems[3].id != "conflict_policy" {
+	if len(syncItems) != 9 || syncItems[0].id != "auto_sync_startup" || syncItems[1].id != "auto_sync_reconnect" || syncItems[2].id != "auto_sync_play" || syncItems[3].id != "conflict_policy" {
 		t.Fatalf("unexpected Sync tab items: %+v", syncItems)
 	}
 	for _, it := range syncItems {

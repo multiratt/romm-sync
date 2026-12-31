@@ -50,6 +50,14 @@ type RomDownloadOptions struct {
 	ReplaceExisting  bool
 }
 
+type LocalScanSummary struct {
+	Checked       int `json:"checked"`
+	Linked        int `json:"linked"`
+	Pruned        int `json:"pruned"`
+	AlreadyLinked int `json:"already_linked"`
+	LocalTotal    int `json:"local_total"`
+}
+
 type LocalRomFileInfo struct {
 	Path      string
 	FileName  string
@@ -288,6 +296,86 @@ func (d *Downloader) AutoLinkMatchingLocalRom(platformDir string, r store.Rom, l
 	}
 	log.Printf("AutoLinkMatchingLocalRom ok rom=%d (%s) -> %q (%d bytes)", r.ID, r.Name, chosen.Path, chosen.SizeBytes)
 	return updated, localFiles, true
+}
+
+// ScanAndSyncLocalRoms scans all catalog ROMs against local folders:
+// 1) prunes stale local_roms entries whose files no longer exist (only when the platform folder exists, guarding unmounted SD cards)
+// 2) auto-links unregistered ROMs whose filename and exact server size match a file on disk (skips DIFF SIZE).
+func (d *Downloader) ScanAndSyncLocalRoms(ctx context.Context, platDirs map[int]string, onProgress func(msg string)) LocalScanSummary {
+	var sum LocalScanSummary
+	allRoms, err := d.store.ListRoms(store.RomFilter{})
+	if err != nil {
+		log.Printf("ScanAndSyncLocalRoms ListRoms error: %v", err)
+		return sum
+	}
+	romByID := make(map[int]store.Rom, len(allRoms))
+	for _, r := range allRoms {
+		romByID[r.ID] = r
+	}
+	locals, _ := d.store.ListLocalRoms()
+	validLocal := make(map[int]*store.LocalRom, len(locals))
+	for i := range locals {
+		if ctx.Err() != nil {
+			break
+		}
+		lr := locals[i]
+		platDir := platDirs[romByID[lr.RomID].PlatformID]
+		if platDir == "" {
+			platDir = lr.PlatformDir
+		}
+		platAbs := d.opts.Paths.PlatformRomDir(platDir)
+		if _, err := os.Stat(lr.LocalPath); err == nil {
+			validLocal[lr.RomID] = &locals[i]
+			continue
+		} else if !os.IsNotExist(err) {
+			validLocal[lr.RomID] = &locals[i]
+			continue
+		}
+		// Guard against unmounted SD card: only prune when the platform directory itself exists.
+		if fi, derr := os.Stat(platAbs); derr != nil || !fi.IsDir() {
+			validLocal[lr.RomID] = &locals[i]
+			continue
+		}
+		if r, ok := romByID[lr.RomID]; ok {
+			// Try re-linking to another exact-match local file before pruning.
+			if updated, _, linked := d.AutoLinkMatchingLocalRom(platDir, r, nil); linked && updated != nil {
+				validLocal[lr.RomID] = updated
+				sum.Linked++
+				continue
+			}
+		}
+		if err := d.store.DeleteLocalRom(lr.RomID); err == nil {
+			sum.Pruned++
+			log.Printf("ScanAndSyncLocalRoms pruned stale rom=%d path=%q", lr.RomID, lr.LocalPath)
+		}
+	}
+
+	sum.Checked = len(allRoms)
+	for idx, r := range allRoms {
+		if ctx.Err() != nil {
+			break
+		}
+		if onProgress != nil && (idx == 0 || idx%40 == 0 || idx == len(allRoms)-1) {
+			onProgress(fmt.Sprintf("Scanning local ROMs (%d/%d)...", idx+1, len(allRoms)))
+		}
+		if _, ok := validLocal[r.ID]; ok {
+			sum.AlreadyLinked++
+			continue
+		}
+		platDir := platDirs[r.PlatformID]
+		if platDir == "" {
+			platDir = r.PlatformDir
+		}
+		if platDir == "" {
+			platDir = r.PlatformSlug
+		}
+		if _, _, linked := d.AutoLinkMatchingLocalRom(platDir, r, nil); linked {
+			sum.Linked++
+		}
+	}
+	sum.LocalTotal, _ = d.store.CountLocalRoms()
+	log.Printf("ScanAndSyncLocalRoms checked=%d linked=%d pruned=%d already=%d total=%d", sum.Checked, sum.Linked, sum.Pruned, sum.AlreadyLinked, sum.LocalTotal)
+	return sum
 }
 
 func (d *Downloader) SetActiveLocalRomFile(romID int, platformDir, filePath string) error {

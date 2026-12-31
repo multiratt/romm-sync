@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"romm-sync/internal/downloader"
+	"romm-sync/internal/rocknix"
 	"romm-sync/internal/store"
 	"romm-sync/internal/ui/gfx"
 )
@@ -325,6 +327,33 @@ func (a *App) openHomeSelection() {
 	}
 }
 
+func (a *App) localPlatDirs() map[int]string {
+	plats, _ := a.store.ListPlatforms()
+	m := make(map[int]string, len(plats))
+	for _, p := range plats {
+		dir := p.RocknixDir
+		if dir == "" {
+			dir = rocknix.ResolvePlatformDir(p.Slug, p.FSSlug, a.cfg.PlatformOverrides)
+		}
+		m[p.ID] = dir
+	}
+	return m
+}
+
+func (a *App) scanLocalLibrary(ctx context.Context, onProgress func(string)) downloader.LocalScanSummary {
+	return a.dl.ScanAndSyncLocalRoms(ctx, a.localPlatDirs(), onProgress)
+}
+
+func (a *App) triggerScanLocalLibrary() {
+	a.runCancellableTask("Local Library", "Scanning local ROM folders...", true, func(ctx context.Context, progress func(string, string, float64)) {
+		sum := a.scanLocalLibrary(ctx, func(msg string) {
+			progress("Local Library", msg, -1)
+		})
+		a.requestReloadHome()
+		a.showToast(fmt.Sprintf("Local library: %d linked, %d pruned (%d local)", sum.Linked, sum.Pruned, sum.LocalTotal), colSuccess, 3*time.Second)
+	})
+}
+
 func (a *App) triggerSyncAll() {
 	if !a.cfg.IsConfigured() {
 		a.showToast("Not connected to RomM", colWarn, 2*time.Second)
@@ -338,6 +367,9 @@ func (a *App) triggerSyncAll() {
 			return
 		}
 		res := a.mgr.SyncAll(ctx, func(msg string) {
+			progress(msg, -1)
+		})
+		a.scanLocalLibrary(ctx, func(msg string) {
 			progress(msg, -1)
 		})
 		a.refreshPendingCount()
@@ -367,8 +399,11 @@ func (a *App) triggerRefreshCatalog() {
 			a.showToast("Catalog error: "+err.Error(), colDanger, 4*time.Second)
 			return
 		}
+		sum := a.scanLocalLibrary(ctx, func(msg string) {
+			progress(msg, -1)
+		})
 		a.requestReloadHome()
-		a.showToast("Library refreshed", colSuccess, 2*time.Second)
+		a.showToast(fmt.Sprintf("Library refreshed (%d local)", sum.LocalTotal), colSuccess, 3*time.Second)
 	})
 }
 

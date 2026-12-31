@@ -137,6 +137,15 @@ object RommCoreRepository {
         })
     }
 
+    suspend fun scanLocalLibrary(onProgress: (String) -> Unit): LocalScanSummaryDTO = withContext(Dispatchers.IO) {
+        val raw = eng().scanLocalLibraryJSON(object : ProgressListener {
+            override fun onProgress(stage: String?, current: Long, total: Long, message: String?) {
+                if (!message.isNullOrBlank()) onProgress(message)
+            }
+        })
+        json.decodeFromString(raw)
+    }
+
     suspend fun listPlatforms(): List<PlatformDTO> = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().listPlatformsJSON())
     }

@@ -538,6 +538,9 @@ func (a *App) probeAndMaybeSync(startup bool) {
 					}); err != nil {
 						log.Printf("startup catalog refresh error: %v", err)
 					} else {
+						a.scanLocalLibrary(ctx, func(msg string) {
+							progress(msg, -1)
+						})
 						a.requestReloadHome()
 					}
 				}
@@ -615,6 +618,12 @@ func (a *App) drainPendingNav() {
 
 	if doRefreshHome {
 		a.reloadHome()
+		if a.games != nil {
+			a.reloadGames()
+		}
+		if a.search != nil {
+			a.reloadSearch(false)
+		}
 	}
 	if doPop {
 		a.popScreen()

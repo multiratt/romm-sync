@@ -509,3 +509,12 @@ data class ReleaseInfoDTO(
     @SerialName("skipped") val skipped: Boolean = false,
     @SerialName("checked_at") val checkedAt: String = "",
 )
+
+@Serializable
+data class LocalScanSummaryDTO(
+    val checked: Int = 0,
+    val linked: Int = 0,
+    val pruned: Int = 0,
+    @SerialName("already_linked") val alreadyLinked: Int = 0,
+    @SerialName("local_total") val localTotal: Int = 0,
+)

@@ -242,6 +242,7 @@ func (a *App) settingsItems() []settingItem {
 			{id: "logout", label: "Logout from Server", val: logoutVal, warn: true},
 		}
 	default: // Sync
+		localCnt, _ := a.store.CountLocalRoms()
 		return []settingItem{
 			{id: "auto_sync_startup", label: "Auto-Sync on App Start", val: boolTxt(a.cfg.AutoSyncOnStartup)},
 			{id: "auto_sync_reconnect", label: "Auto-Sync on Reconnect", val: boolTxt(a.cfg.AutoSyncOnReconnect)},
@@ -249,6 +250,7 @@ func (a *App) settingsItems() []settingItem {
 			{id: "conflict_policy", label: "Conflict Resolution", val: conflictVal},
 			{id: "save_mode", label: "Cross-Device Save Mode", val: saveModeVal},
 			{id: "backup_keep", label: "Backup Retention", val: bk},
+			{id: "refresh_local", label: "Refresh Local Library", val: fmt.Sprintf("%d local", localCnt)},
 			{id: "manual_sync", label: "Manual Full Sync Now", val: fmt.Sprintf("%d queued", pend)},
 			{id: "sync_history", label: "Sync History", val: "Open Log"},
 		}
@@ -580,6 +582,9 @@ func (a *App) activateSettingByID(id string) {
 		a.settings.logFilter = 0
 		a.settings.showLogs = true
 		a.loadLogViewerLines()
+		return
+	case "refresh_local":
+		a.triggerScanLocalLibrary()
 		return
 	case "manual_sync":
 		a.triggerSyncAll()
