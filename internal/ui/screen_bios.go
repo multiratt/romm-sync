@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"image"
 	"image/color"
 	"strings"
@@ -280,8 +282,13 @@ func (a *App) handleBIOSCompat(act Action) {
 		} else if s.tab == 1 && len(s.coreEntries) > 0 {
 			cn := s.coreEntries[s.coreCursor].Core
 			s.confirmAct = "update_core"
-			s.confirmText = fmt.Sprintf("Download latest '%s' (linux/aarch64) from Libretro Buildbot into /storage/.config/retroarch/cores/?", cn)
-			s.confirmWarn = false
+			if _, err := os.Stat(filepath.Join(rocknix.InstalledCoresDir, cn+"_libretro.so")); err == nil {
+				s.confirmText = fmt.Sprintf("'%s' is already bundled in /tmp/cores (OS Mali/GLES). Generic Buildbot cores may fail on GL. Download anyway?", cn)
+				s.confirmWarn = true
+			} else {
+				s.confirmText = fmt.Sprintf("Download latest '%s' (linux/aarch64) from Libretro Buildbot into /storage/.config/retroarch/cores/?", cn)
+				s.confirmWarn = false
+			}
 		}
 	case ActionX:
 		if s.tab == 1 {

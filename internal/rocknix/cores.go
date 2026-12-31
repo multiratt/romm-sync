@@ -119,8 +119,8 @@ func ParseSystemCfg(path string) map[string]string {
 	return out
 }
 
-// ResolveCoreSoPath returns the persistent user-updated core path if present,
-// otherwise falling back to the OS core path under /tmp/cores.
+// ResolveCoreSoPath prefers OS-bundled cores (e.g. /tmp/cores built with Mali/GLES)
+// and falls back to user-downloaded cores under /storage/.config/retroarch/cores.
 func ResolveCoreSoPath(core string) string {
 	for _, d := range platform.Detect().CoresDirs {
 		p := filepath.Join(d, core+"_libretro.so")
@@ -128,11 +128,15 @@ func ResolveCoreSoPath(core string) string {
 			return p
 		}
 	}
+	osPath := filepath.Join(InstalledCoresDir, core+"_libretro.so")
+	if _, err := os.Stat(osPath); err == nil {
+		return osPath
+	}
 	userPath := filepath.Join(UserCoresDir, core+"_libretro.so")
 	if _, err := os.Stat(userPath); err == nil {
 		return userPath
 	}
-	return filepath.Join(InstalledCoresDir, core+"_libretro.so")
+	return osPath
 }
 
 // ScanInstalledCores lists libretro cores available in dir (default checks detected platform core directories).
@@ -169,7 +173,7 @@ type CoreFirmwareSpec = emu.CoreFirmwareSpec
 type CoreInfo = emu.CoreInfo
 
 // ReadCoreInfo parses <coresDir>/<core>_libretro.info for version and firmware specs.
-// When coresDir is empty, checks UserCoresDir first then falls back to InstalledCoresDir.
+// When coresDir is empty, checks InstalledCoresDir first then falls back to UserCoresDir.
 func ReadCoreInfo(coresDir, core string) CoreInfo {
 	info := CoreInfo{Name: core}
 	if core == "" {
@@ -180,9 +184,9 @@ func ReadCoreInfo(coresDir, core string) CoreInfo {
 	if coresDir != "" {
 		data, err = os.ReadFile(filepath.Join(coresDir, core+"_libretro.info"))
 	} else {
-		data, err = os.ReadFile(filepath.Join(UserCoresDir, core+"_libretro.info"))
+		data, err = os.ReadFile(filepath.Join(InstalledCoresDir, core+"_libretro.info"))
 		if err != nil {
-			data, err = os.ReadFile(filepath.Join(InstalledCoresDir, core+"_libretro.info"))
+			data, err = os.ReadFile(filepath.Join(UserCoresDir, core+"_libretro.info"))
 		}
 	}
 	if err != nil {

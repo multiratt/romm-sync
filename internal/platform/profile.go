@@ -236,7 +236,8 @@ func rocknixProfile(env Env) Profile {
 		RetroArchBin:    "/usr/bin/retroarch",
 		RetroArch32Bin:  "/usr/bin/retroarch32",
 		RetroArchCfg:    "/storage/.config/retroarch/retroarch.cfg",
-		CoresDirs:       []string{"/storage/.config/retroarch/cores", "/tmp/cores"},
+		// Prefer OS-bundled Mali/GLES cores (/tmp/cores) over generic desktop Buildbot downloads.
+		CoresDirs:       []string{"/tmp/cores", "/storage/.config/retroarch/cores"},
 		ESSystemsPaths:  []string{"/storage/.config/emulationstation/es_systems.cfg", "/etc/emulationstation/es_systems.cfg"},
 		JoypadDirs:      []string{"/tmp/joypads"},
 		ControllerDB:    "/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt",
