@@ -688,6 +688,8 @@ func (e *Engine) GetRomDetailJSON(romID int) (string, error) {
 		fsSlug = plat.FSSlug
 	}
 	pdir := emu.ResolvePlatformDir(rom.PlatformSlug, fsSlug, e.cfg.PlatformOverrides)
+	var localFiles []downloader.LocalRomFileInfo
+	lr, localFiles, _ = e.dl.AutoLinkMatchingLocalRom(pdir, *rom, lr)
 	override := ""
 	if lr != nil {
 		override = lr.CoreOverride
@@ -752,7 +754,6 @@ func (e *Engine) GetRomDetailJSON(romID int) (string, error) {
 		dto.RomStem = lr.RomStem
 	}
 	dto.MultiFile = rom.MultiFile
-	localFiles := e.dl.ListLocalRomFiles(pdir, *rom, lr)
 	localByName := map[string]string{}
 	for _, lf := range localFiles {
 		localByName[strings.ToLower(lf.FileName)] = lf.Path

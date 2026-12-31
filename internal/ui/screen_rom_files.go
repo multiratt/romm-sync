@@ -121,7 +121,12 @@ func (a *App) openDownloadFilePickerWithRefresh(r store.Rom, platDir string) {
 			}
 		}
 		lr, _ := a.store.GetLocalRom(romVal.ID)
-		localFiles := a.dl.ListLocalRomFiles(platDir, romVal, lr)
+		lr, localFiles, linked := a.dl.AutoLinkMatchingLocalRom(platDir, romVal, lr)
+		if linked && lr != nil {
+			romVal.IsLocal = true
+			romVal.LocalPath = lr.LocalPath
+			romVal.RomStem = lr.RomStem
+		}
 		a.mu.Lock()
 		if a.detail != nil && a.detail.rom != nil && a.detail.rom.ID == romVal.ID {
 			rv := romVal

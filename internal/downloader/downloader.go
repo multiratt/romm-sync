@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -237,6 +238,56 @@ func (d *Downloader) ListLocalRomFiles(platformDir string, r store.Rom, lr *stor
 		return strings.ToLower(out[i].FileName) < strings.ToLower(out[j].FileName)
 	})
 	return out
+}
+
+// AutoLinkMatchingLocalRom checks whether an unregistered ROM already exists on disk
+// with a matching filename and exact server file size, and if so registers it in local_roms.
+// Files with differing sizes (DIFF SIZE) are intentionally left unlinked so the comparison popup still appears.
+func (d *Downloader) AutoLinkMatchingLocalRom(platformDir string, r store.Rom, lr *store.LocalRom) (*store.LocalRom, []LocalRomFileInfo, bool) {
+	localFiles := d.ListLocalRomFiles(platformDir, r, lr)
+	if (lr != nil && lr.LocalPath != "") || len(localFiles) == 0 {
+		return lr, localFiles, false
+	}
+	srvSizes := map[string]int64{}
+	for _, f := range r.Files {
+		key := strings.ToLower(filepath.Base(f.FileName))
+		if key != "" && f.FileSizeBytes > 0 {
+			srvSizes[key] = f.FileSizeBytes
+		}
+	}
+	if len(r.Files) == 0 && r.FSName != "" && r.FSSizeBytes > 0 {
+		srvSizes[strings.ToLower(filepath.Base(r.FSName))] = r.FSSizeBytes
+	}
+	if len(srvSizes) == 0 {
+		return lr, localFiles, false
+	}
+	matchIdx := -1
+	preferred := strings.ToLower(filepath.Base(r.FSName))
+	for i, lf := range localFiles {
+		key := strings.ToLower(lf.FileName)
+		if sz, ok := srvSizes[key]; ok && sz > 0 && lf.SizeBytes == sz {
+			if matchIdx == -1 || (preferred != "" && key == preferred) {
+				matchIdx = i
+			}
+		}
+	}
+	if matchIdx < 0 {
+		return lr, localFiles, false
+	}
+	chosen := localFiles[matchIdx]
+	if err := d.SetActiveLocalRomFile(r.ID, platformDir, chosen.Path); err != nil {
+		log.Printf("AutoLinkMatchingLocalRom failed rom=%d (%s) path=%q: %v", r.ID, r.Name, chosen.Path, err)
+		return lr, localFiles, false
+	}
+	updated, err := d.store.GetLocalRom(r.ID)
+	if err != nil || updated == nil {
+		return lr, localFiles, false
+	}
+	for i := range localFiles {
+		localFiles[i].IsActive = (localFiles[i].Path == chosen.Path)
+	}
+	log.Printf("AutoLinkMatchingLocalRom ok rom=%d (%s) -> %q (%d bytes)", r.ID, r.Name, chosen.Path, chosen.SizeBytes)
+	return updated, localFiles, true
 }
 
 func (d *Downloader) SetActiveLocalRomFile(romID int, platformDir, filePath string) error {

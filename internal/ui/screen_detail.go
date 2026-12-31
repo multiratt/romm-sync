@@ -88,15 +88,20 @@ func (a *App) openDetail(romID int, push bool) {
 	core := a.mgr.ActiveCoreFor(platDir, romFile, rom.CoreOverride)
 	coreList := a.mgr.AvailableCores(platDir)
 
+	lr, _ := a.store.GetLocalRom(rom.ID)
+	lr, localFiles, linked := a.dl.AutoLinkMatchingLocalRom(platDir, *rom, lr)
+	if linked && lr != nil {
+		rom.IsLocal = true
+		rom.LocalPath = lr.LocalPath
+		rom.RomStem = lr.RomStem
+	}
+
 	var saveCnt, stateCnt int
 	if rom.IsLocal {
 		paths := a.mgr.Paths()
 		saveCnt = len(syncer.ScanLocalSaves(paths.PlatformRomDir(platDir), rom.RomStem))
 		stateCnt = len(syncer.ScanLocalStates(paths.PlatformSaveStatesDir(platDir), rom.RomStem))
 	}
-
-	lr, _ := a.store.GetLocalRom(rom.ID)
-	localFiles := a.dl.ListLocalRomFiles(platDir, *rom, lr)
 
 	var acts []detailAction
 	if rom.IsLocal {
