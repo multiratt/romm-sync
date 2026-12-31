@@ -219,6 +219,7 @@ func (a *App) settingsItems() []settingItem {
 			{id: "bios_compat", label: "BIOS Compatibility Mode", val: biosCompatVal},
 			{id: "bios_sync", label: "BIOS Sync Mode", val: biosModeVal},
 			{id: "bios_status", label: "BIOS, Cores & Emulator", val: "Open Status"},
+			{id: "dl_missing_bios", label: "Download Missing BIOS", val: "All Platforms"},
 			{id: "extract_archives", label: "Extract .zip / .7z Downloads", val: boolTxt(a.cfg.ExtractArchives)},
 		}
 	case 2: // Display & Input
@@ -496,6 +497,35 @@ func (a *App) activateSettingByID(id string) {
 		a.cfg.AutoSyncBIOSOnStartup = a.cfg.BIOSSyncMode != "off"
 	case "bios_status":
 		a.openBIOSCompat()
+		return
+	case "dl_missing_bios":
+		a.runCancellableTask("BIOS Download", "Checking missing firmware across platforms...", true, func(ctx context.Context, progress func(string, string, float64)) {
+			online, _ := a.mgr.CheckOnline(ctx)
+			if !online {
+				a.showToast("Offline: cannot download BIOS", colWarn, 3*time.Second)
+				return
+			}
+			plats, err := a.store.ListPlatforms()
+			if err != nil {
+				a.showToast("BIOS error: "+err.Error(), colDanger, 4*time.Second)
+				return
+			}
+			totalDL := 0
+			for idx, p := range plats {
+				if ctx.Err() != nil {
+					a.showToast("BIOS download cancelled", colWarn, 3*time.Second)
+					return
+				}
+				progress("BIOS Download", p.Name, float64(idx)/float64(maxInt(1, len(plats))))
+				n, dErr := a.dl.DownloadMissingBIOS(ctx, p.ID, func(name string, done, total int) {
+					progress("BIOS: "+p.Name, name, float64(done)/float64(maxInt(1, total)))
+				})
+				if dErr == nil {
+					totalDL += n
+				}
+			}
+			a.showToast(fmt.Sprintf("Downloaded %d missing BIOS file(s)", totalDL), colSuccess, 3*time.Second)
+		})
 		return
 	case "save_mode":
 		if a.cfg.SaveMode == "srm_only" {

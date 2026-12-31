@@ -150,10 +150,10 @@ func (a *App) handleStates(act Action) {
 			a.showToast("Warning: state core "+e.ServerCore+" not installed", colWarn, 3*time.Second)
 		}
 		eCopy := e
-		a.pendingLaunch = &syncer.LaunchRequest{
+		a.launchOrPickLocalRom(syncer.LaunchRequest{
 			RomID:     s.rom.ID,
 			LoadState: &eCopy,
-		}
+		}, false)
 	case ActionX:
 		a.runTask("Sync States", "Syncing save states with RomM...", func(progress func(string, float64)) {
 			ctx := context.Background()

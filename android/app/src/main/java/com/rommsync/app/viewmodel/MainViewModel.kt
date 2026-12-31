@@ -569,7 +569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshRomFiles(romId: Int) {
+    fun refreshRomFiles(romId: Int, onDone: (() -> Unit)? = null) {
         viewModelScope.launch {
             _state.update { it.copy(busyMessage = "Refreshing ROM file list...") }
             runCatching {
@@ -579,11 +579,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         busyMessage = null,
                         activeDetail = if (it.activeDetail?.id == romId) refreshed else it.activeDetail,
-                        snackbarMessage = "Updated: $cnt file(s) on server",
+                        snackbarMessage = if (onDone == null) "Updated: $cnt file(s) on server" else null,
                     )
                 }
+                onDone?.invoke()
             }.onFailure { err ->
-                _state.update { it.copy(busyMessage = null, snackbarMessage = "Refresh failed: ${err.message}") }
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Showing cached list (offline/error: ${err.message})") }
+                onDone?.invoke()
+            }
+        }
+    }
+
+    fun switchAndPlaySaveWithFile(romId: Int, entry: SaveEntryDTO, filePath: String) {
+        viewModelScope.launch {
+            runCatching {
+                if (filePath.isNotBlank()) RommCoreRepository.setActiveLocalRomFile(romId, filePath)
+                switchAndPlaySave(romId, entry)
+            }.onFailure { err ->
+                _state.update { it.copy(snackbarMessage = "Failed to select file: ${err.message}") }
+            }
+        }
+    }
+
+    fun launchStateWithFile(romId: Int, stateSlotKey: String, biosModeOverride: String, filePath: String) {
+        viewModelScope.launch {
+            runCatching {
+                if (filePath.isNotBlank()) RommCoreRepository.setActiveLocalRomFile(romId, filePath)
+                launchGame(romId, stateSlotKey = stateSlotKey, biosModeOverride = biosModeOverride)
+            }.onFailure { err ->
+                _state.update { it.copy(snackbarMessage = "Failed to select file: ${err.message}") }
             }
         }
     }
@@ -638,6 +662,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val res = RommCoreRepository.syncRom(romId)
                 openGameDetail(romId, pushRoute = false)
+                if (_state.value.backStack.lastOrNull() is SubRoute.ManageSavesStates) {
+                    refreshSaveStateCatalogs(romId)
+                }
                 refreshOnlineAndDashboard()
                 _state.update {
                     it.copy(busyMessage = null, snackbarMessage = "Synced")

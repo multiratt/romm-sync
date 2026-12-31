@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"romm-sync/internal/downloader"
+	"romm-sync/internal/rocknix"
 	"romm-sync/internal/store"
+	"romm-sync/internal/syncer"
 	"romm-sync/internal/ui/gfx"
 )
 
@@ -27,71 +29,208 @@ type romFileChoice struct {
 	label       string
 	sub         string
 	badge       string
-	badgeIsOK   bool
+	badgeKind   string // "match" | "diff" | "server" | "local" | "all" | "danger" | ""
 	fileID      int
 	fileName    string
 	downloadAll bool
 	localPath   string
 	isDanger    bool
+	isLocalOnly bool
 }
 
 type romFileModalState struct {
-	mode        romFileModalMode
-	rom         store.Rom
-	platDir     string
-	cursor      int
-	scroll      int
-	choices     []romFileChoice
-	pendingOpts downloader.RomDownloadOptions
-	deletePath  string
-	deleteName  string
+	mode             romFileModalMode
+	rom              store.Rom
+	platDir          string
+	cursor           int
+	scroll           int
+	choices          []romFileChoice
+	pendingOpts      downloader.RomDownloadOptions
+	pendingLaunchReq *syncer.LaunchRequest
+	usePlayMode      bool
+	deletePath       string
+	deleteName       string
+	offlineNote      string
 }
 
-func (a *App) openDownloadFilePicker(r store.Rom, platDir string, localFiles []downloader.LocalRomFileInfo) {
-	if len(r.Files) <= 1 {
-		opts := downloader.RomDownloadOptions{}
-		if len(r.Files) == 1 {
-			opts.SelectedFileID = r.Files[0].ID
-			opts.SelectedFileName = r.Files[0].FileName
+func (a *App) resolveRomPlatDir(r store.Rom) string {
+	plat, _ := a.store.GetPlatformByID(r.PlatformID)
+	if r.PlatformDir != "" {
+		return r.PlatformDir
+	}
+	if plat != nil && plat.RocknixDir != "" {
+		return plat.RocknixDir
+	}
+	return rocknix.ResolvePlatformDir(r.PlatformSlug, r.PlatformSlug, a.cfg.PlatformOverrides)
+}
+
+// launchOrPickLocalRom checks if multiple local ROM files exist for this game.
+// If so, prompts the user to choose which ROM filename to boot (used by Play, Load Save, and Load State).
+func (a *App) launchOrPickLocalRom(req syncer.LaunchRequest, usePlayMode bool) {
+	rom, err := a.store.GetRom(req.RomID)
+	if err != nil || rom == nil {
+		if usePlayMode {
+			a.launchRomWithPlayMode(req.RomID)
+		} else {
+			a.mu.Lock()
+			rCopy := req
+			a.pendingLaunch = &rCopy
+			a.dirty = true
+			a.mu.Unlock()
 		}
-		a.beginDownloadWithReplacePrompt(r, platDir, opts, localFiles)
 		return
 	}
-
-	localByName := map[string]bool{}
-	for _, lf := range localFiles {
-		localByName[strings.ToLower(lf.FileName)] = true
+	platDir := a.resolveRomPlatDir(*rom)
+	lr, _ := a.store.GetLocalRom(rom.ID)
+	localFiles := a.dl.ListLocalRomFiles(platDir, *rom, lr)
+	if len(localFiles) > 1 {
+		rCopy := req
+		a.openPlayFilePickerWithReq(*rom, platDir, localFiles, &rCopy, usePlayMode)
+		return
 	}
+	if usePlayMode {
+		a.launchRomWithPlayMode(req.RomID)
+	} else {
+		a.mu.Lock()
+		rCopy := req
+		a.pendingLaunch = &rCopy
+		a.dirty = true
+		a.mu.Unlock()
+	}
+}
 
-	choices := make([]romFileChoice, 0, len(r.Files)+1)
+// openDownloadFilePickerWithRefresh automatically refreshes this game's ROM file list from RomM
+// every time Download / Replace ROM is opened, then shows a unified Local vs Server comparison list.
+func (a *App) openDownloadFilePickerWithRefresh(r store.Rom, platDir string) {
+	a.runTask("ROM Files", "Refreshing file list from RomM...", func(progress func(string, float64)) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		note := ""
+		romVal := r
+		online, _ := a.mgr.CheckOnline(ctx)
+		if !online {
+			note = "Offline: showing cached file list"
+		} else {
+			fresh, err := a.dl.RefreshRomMetadata(ctx, r.ID)
+			if err != nil {
+				log.Printf("RefreshRomMetadata failed rom=%d: %v", r.ID, err)
+				note = "Server err: showing cached list (" + err.Error() + ")"
+			} else if fresh != nil {
+				romVal = *fresh
+			}
+		}
+		lr, _ := a.store.GetLocalRom(romVal.ID)
+		localFiles := a.dl.ListLocalRomFiles(platDir, romVal, lr)
+		a.mu.Lock()
+		if a.detail != nil && a.detail.rom != nil && a.detail.rom.ID == romVal.ID {
+			rv := romVal
+			a.detail.rom = &rv
+			a.detail.localFiles = localFiles
+		}
+		a.mu.Unlock()
+		a.openDownloadFilePicker(romVal, platDir, localFiles, note)
+	})
+}
+
+func (a *App) openDownloadFilePicker(r store.Rom, platDir string, localFiles []downloader.LocalRomFileInfo, offlineNote string) {
+	localByName := map[string]downloader.LocalRomFileInfo{}
+	for _, lf := range localFiles {
+		localByName[strings.ToLower(lf.FileName)] = lf
+	}
+	serverSeen := map[string]bool{}
+	choices := make([]romFileChoice, 0, len(r.Files)+len(localFiles)+1)
+
 	for _, f := range r.Files {
 		fn := filepath.Base(f.FileName)
-		isLoc := localByName[strings.ToLower(fn)]
-		badge := "SERVER"
-		if isLoc {
-			badge = "LOCAL"
+		key := strings.ToLower(fn)
+		serverSeen[key] = true
+		lf, hasLocal := localByName[key]
+		badge := "SERVER ONLY"
+		kind := "server"
+		sub := fmt.Sprintf("Server: %s  ·  File #%d", formatBytes(f.FileSizeBytes), f.ID)
+		if hasLocal {
+			if f.FileSizeBytes > 0 && f.FileSizeBytes != lf.SizeBytes {
+				badge = "DIFF SIZE"
+				kind = "diff"
+				sub = fmt.Sprintf("Server: %s  ·  Local: %s", formatBytes(f.FileSizeBytes), formatBytes(lf.SizeBytes))
+			} else {
+				badge = "MATCH"
+				kind = "match"
+				sub = fmt.Sprintf("Local & Server match (%s)", formatBytes(lf.SizeBytes))
+			}
 		}
 		choices = append(choices, romFileChoice{
 			label:     fn,
-			sub:       fmt.Sprintf("Size: %s  ·  File #%d", formatBytes(f.FileSizeBytes), f.ID),
+			sub:       sub,
 			badge:     badge,
-			badgeIsOK: isLoc,
+			badgeKind: kind,
 			fileID:    f.ID,
 			fileName:  f.FileName,
+			localPath: lf.Path,
 		})
 	}
-	choices = append(choices, romFileChoice{
-		label:       fmt.Sprintf("Download All (%d files as .zip / .m3u)", len(r.Files)),
-		sub:         "Best for multi-disc games (Disc 1, Disc 2, ...)",
-		badge:       "ALL",
-		downloadAll: true,
-	})
+
+	// If server returned no Files slice (single legacy ROM), show fs_name as the server entry.
+	if len(r.Files) == 0 && r.FSName != "" {
+		fn := filepath.Base(r.FSName)
+		key := strings.ToLower(fn)
+		serverSeen[key] = true
+		lf, hasLocal := localByName[key]
+		badge := "SERVER ONLY"
+		kind := "server"
+		sub := fmt.Sprintf("Server: %s", formatBytes(r.FSSizeBytes))
+		if hasLocal {
+			if r.FSSizeBytes > 0 && r.FSSizeBytes != lf.SizeBytes {
+				badge = "DIFF SIZE"
+				kind = "diff"
+				sub = fmt.Sprintf("Server: %s  ·  Local: %s", formatBytes(r.FSSizeBytes), formatBytes(lf.SizeBytes))
+			} else {
+				badge = "MATCH"
+				kind = "match"
+				sub = fmt.Sprintf("Local & Server match (%s)", formatBytes(lf.SizeBytes))
+			}
+		}
+		choices = append(choices, romFileChoice{
+			label:     fn,
+			sub:       sub,
+			badge:     badge,
+			badgeKind: kind,
+			fileName:  r.FSName,
+			localPath: lf.Path,
+		})
+	}
+
+	// Append local-only files no longer present on the server so the user can see & delete them.
+	for _, lf := range localFiles {
+		if serverSeen[strings.ToLower(lf.FileName)] {
+			continue
+		}
+		choices = append(choices, romFileChoice{
+			label:       lf.FileName,
+			sub:         fmt.Sprintf("Local: %s  ·  Not on server (X: Delete)", formatBytes(lf.SizeBytes)),
+			badge:       "LOCAL ONLY",
+			badgeKind:   "local",
+			localPath:   lf.Path,
+			isLocalOnly: true,
+		})
+	}
+
+	if len(r.Files) > 1 {
+		choices = append(choices, romFileChoice{
+			label:       fmt.Sprintf("Download All (%d files as .zip / .m3u)", len(r.Files)),
+			sub:         "Best for multi-disc games (Disc 1, Disc 2, ...)",
+			badge:       "ALL",
+			badgeKind:   "all",
+			downloadAll: true,
+		})
+	}
 
 	a.romFileModal = &romFileModalState{
-		mode:    romFileModeDownload,
-		rom:     r,
-		platDir: platDir,
-		choices: choices,
+		mode:        romFileModeDownload,
+		rom:         r,
+		platDir:     platDir,
+		choices:     choices,
+		offlineNote: offlineNote,
 	}
 	a.markDirty()
 }
@@ -114,16 +253,17 @@ func (a *App) beginDownloadWithReplacePrompt(r store.Rom, platDir string, opts d
 		pendingOpts: opts,
 		choices: []romFileChoice{
 			{
-				label: "Keep Both Files",
-				sub:   "Download " + targetLabel + " alongside existing file(s) — ask which to play",
-				badge: "SAFE",
-				badgeIsOK: true,
+				label:     "Keep Both Files",
+				sub:       "Keep existing file(s) & download " + targetLabel + " (asks which to play)",
+				badge:     "SAFE",
+				badgeKind: "match",
 			},
 			{
-				label:    "Replace Old File(s)",
-				sub:      "Remove previous local ROM file(s) after download succeeds (keeps saves/states)",
-				badge:    "REPLACE",
-				isDanger: true,
+				label:     "Replace Old File(s)",
+				sub:       "Remove previous local ROM file(s) after download succeeds (keeps saves/states)",
+				badge:     "REPLACE",
+				badgeKind: "danger",
+				isDanger:  true,
 			},
 			{
 				label: "Cancel",
@@ -135,31 +275,37 @@ func (a *App) beginDownloadWithReplacePrompt(r store.Rom, platDir string, opts d
 }
 
 func (a *App) openPlayFilePicker(r store.Rom, platDir string, localFiles []downloader.LocalRomFileInfo, playAfter bool) {
+	var req *syncer.LaunchRequest
+	if playAfter {
+		req = &syncer.LaunchRequest{RomID: r.ID}
+	}
+	a.openPlayFilePickerWithReq(r, platDir, localFiles, req, playAfter)
+}
+
+func (a *App) openPlayFilePickerWithReq(r store.Rom, platDir string, localFiles []downloader.LocalRomFileInfo, req *syncer.LaunchRequest, usePlayMode bool) {
 	choices := make([]romFileChoice, 0, len(localFiles))
 	for _, lf := range localFiles {
-		badge := "FILE"
+		badge := "LOCAL"
+		kind := "local"
 		if lf.IsActive {
 			badge = "LAST"
-		}
-		sub := fmt.Sprintf("Size: %s", formatBytes(lf.SizeBytes))
-		if playAfter {
-			sub += "  ·  A: Play  ·  X: Delete File"
-		} else {
-			sub += "  ·  A: Set Active & Play  ·  X: Delete File"
+			kind = "match"
 		}
 		choices = append(choices, romFileChoice{
 			label:     lf.FileName,
-			sub:       sub,
+			sub:       fmt.Sprintf("Size: %s  ·  A: Play with this ROM  ·  X: Delete", formatBytes(lf.SizeBytes)),
 			badge:     badge,
-			badgeIsOK: lf.IsActive,
+			badgeKind: kind,
 			localPath: lf.Path,
 		})
 	}
 	a.romFileModal = &romFileModalState{
-		mode:    romFileModePlay,
-		rom:     r,
-		platDir: platDir,
-		choices: choices,
+		mode:             romFileModePlay,
+		rom:              r,
+		platDir:          platDir,
+		choices:          choices,
+		pendingLaunchReq: req,
+		usePlayMode:      usePlayMode,
 	}
 	a.markDirty()
 }
@@ -174,7 +320,7 @@ func (a *App) openDeleteSingleFileConfirm(r store.Rom, platDir, filePath string)
 		deleteName: name,
 		choices: []romFileChoice{
 			{label: "Cancel", sub: "Keep " + name},
-			{label: "Delete " + name, sub: "Free SD space — saves, states & server copy are kept", isDanger: true},
+			{label: "Delete " + name, sub: "Free SD space — saves, states & server copy are kept", badge: "DELETE", badgeKind: "danger", isDanger: true},
 		},
 	}
 	a.markDirty()
@@ -206,14 +352,8 @@ func (a *App) handleRomFileModal(act Action) {
 			}
 		}
 		a.markDirty()
-	case ActionY:
-		if m.mode == romFileModeDownload {
-			romID := m.rom.ID
-			a.romFileModal = nil
-			a.refreshRomFiles(romID, true)
-		}
 	case ActionX:
-		if m.mode == romFileModePlay && m.cursor >= 0 && m.cursor < len(m.choices) {
+		if (m.mode == romFileModePlay || m.mode == romFileModeDownload) && m.cursor >= 0 && m.cursor < len(m.choices) {
 			ch := m.choices[m.cursor]
 			if ch.localPath != "" {
 				a.openDeleteSingleFileConfirm(m.rom, m.platDir, ch.localPath)
@@ -227,6 +367,12 @@ func (a *App) handleRomFileModal(act Action) {
 		ch := m.choices[m.cursor]
 		switch m.mode {
 		case romFileModeDownload:
+			if ch.isLocalOnly {
+				if ch.localPath != "" {
+					a.openDeleteSingleFileConfirm(m.rom, m.platDir, ch.localPath)
+				}
+				return
+			}
 			opts := downloader.RomDownloadOptions{
 				SelectedFileID:   ch.fileID,
 				SelectedFileName: ch.fileName,
@@ -254,6 +400,8 @@ func (a *App) handleRomFileModal(act Action) {
 		case romFileModePlay:
 			r := m.rom
 			pdir := m.platDir
+			req := m.pendingLaunchReq
+			usePlayMode := m.usePlayMode
 			a.romFileModal = nil
 			if ch.localPath != "" {
 				if err := a.dl.SetActiveLocalRomFile(r.ID, pdir, ch.localPath); err != nil {
@@ -261,7 +409,15 @@ func (a *App) handleRomFileModal(act Action) {
 					a.showToast("Failed to select file: "+err.Error(), colDanger, 3*time.Second)
 					return
 				}
-				a.launchRomWithPlayMode(r.ID)
+				if usePlayMode || req == nil {
+					a.launchRomWithPlayMode(r.ID)
+				} else {
+					a.mu.Lock()
+					rCopy := *req
+					a.pendingLaunch = &rCopy
+					a.dirty = true
+					a.mu.Unlock()
+				}
 			}
 		case romFileModeDeleteFile:
 			r := m.rom
@@ -282,33 +438,6 @@ func (a *App) handleRomFileModal(act Action) {
 			}
 		}
 	}
-}
-
-func (a *App) refreshRomFiles(romID int, reopenPicker bool) {
-	a.runTask("Refresh ROM Files", "Fetching latest file list from RomM...", func(progress func(string, float64)) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		online, _ := a.mgr.CheckOnline(ctx)
-		if !online {
-			a.showToast("Offline: cannot refresh ROM files", colWarn, 3*time.Second)
-			return
-		}
-		fresh, err := a.dl.RefreshRomMetadata(ctx, romID)
-		if err != nil {
-			log.Printf("RefreshRomMetadata failed rom=%d: %v", romID, err)
-			a.showToast("Refresh failed: "+err.Error(), colDanger, 4*time.Second)
-			return
-		}
-		a.openDetail(romID, false)
-		count := len(fresh.Files)
-		if count == 0 && fresh.FSName != "" {
-			count = 1
-		}
-		a.showToast(fmt.Sprintf("Updated: %d file(s) on server", count), colSuccess, 3*time.Second)
-		if reopenPicker && a.detail != nil && a.detail.rom != nil {
-			a.openDownloadFilePicker(*a.detail.rom, a.detail.platDir, a.detail.localFiles)
-		}
-	})
 }
 
 func (a *App) runRomDownload(r store.Rom, platDir string, opts downloader.RomDownloadOptions) {
@@ -348,8 +477,8 @@ func (a *App) renderRomFileModal(c *gfx.Canvas) {
 	}
 	c.FillRect(0, 0, c.W, c.H, colOverlay)
 	visible := minInt(5, len(m.choices))
-	mw := minInt(580, c.W-32)
-	mh := 98 + visible*44 + 34
+	mw := minInt(600, c.W-24)
+	mh := 102 + visible*44 + 34
 	mx := (c.W - mw) / 2
 	my := (c.H - mh) / 2
 	c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
@@ -360,29 +489,38 @@ func (a *App) renderRomFileModal(c *gfx.Canvas) {
 	legend := "A: Select  B: Cancel"
 	switch m.mode {
 	case romFileModeDownload:
-		title = fmt.Sprintf("Choose ROM File (%d)", len(m.rom.Files))
-		legend = "A: Download  Y: Refresh  B: Cancel"
+		title = "ROM Files: Local vs Server"
+		if m.offlineNote != "" {
+			subtitle = m.offlineNote
+		} else {
+			subtitle = fmt.Sprintf("%s  ·  Refreshed from RomM", m.rom.Name)
+		}
+		legend = "A: Download  X: Delete Local  B: Cancel"
 	case romFileModePlay:
-		title = fmt.Sprintf("Choose File to Play (%d)", len(m.choices))
+		title = fmt.Sprintf("Choose ROM File to Play (%d)", len(m.choices))
 		legend = "A: Play  X: Delete File  B: Cancel"
 	case romFileModeReplace:
 		title = "Existing Local File Found"
-		subtitle = "How should we handle existing ROM file(s) for " + m.rom.Name + "?"
+		subtitle = "Keep both files or replace previous ROM file(s)?"
 		legend = "A: Confirm  B: Cancel"
 	case romFileModeDeleteFile:
 		title = "Delete Local ROM File?"
-		subtitle = "Saves (.srm/.mcd), save states & server copy will NOT be deleted."
+		subtitle = "Saves (.srm/.mcd), save states & server copy are kept."
 		legend = "A: Confirm  B: Cancel"
 	}
 
 	c.DrawTextClipped(mx+18, my+28, mw-36, title, 16, true, colText)
-	c.DrawTextClipped(mx+18, my+48, mw-36, subtitle, 11, false, colMuted)
+	subCol := colMuted
+	if m.offlineNote != "" && m.mode == romFileModeDownload {
+		subCol = colWarn
+	}
+	c.DrawTextClipped(mx+18, my+48, mw-36, subtitle, 10.5, false, subCol)
 
 	start := m.scroll
 	end := minInt(len(m.choices), start+visible)
 	for i := start; i < end; i++ {
 		ch := m.choices[i]
-		ry := my + 62 + (i-start)*44
+		ry := my + 64 + (i-start)*44
 		bg := colCard
 		if i == m.cursor {
 			bg = colCardSel
@@ -399,22 +537,30 @@ func (a *App) renderRomFileModal(c *gfx.Canvas) {
 		if ch.isDanger {
 			labelCol = colDanger
 		}
-		maxLabelW := mw - 64
+		maxLabelW := mw - 60
 		if ch.badge != "" {
 			bbg := colCardSel
 			bfg := colMuted
-			if ch.badgeIsOK {
+			switch ch.badgeKind {
+			case "match":
 				bbg = colSuccess
 				bfg = colPanel
-			} else if ch.isDanger {
-				bbg = colDanger
-				bfg = colText
-			} else if ch.badge == "ALL" {
+			case "diff":
+				bbg = colWarn
+				bfg = colPanel
+			case "server", "all":
 				bbg = colAccent
 				bfg = colPanel
+			case "danger":
+				bbg = colDanger
+				bfg = colText
+			case "local":
+				bbg = colCardSel
+				bfg = colText
 			}
-			pw := c.DrawPill(mx+mw-24-66, ry+10, ch.badge, bbg, bfg, 9.5)
-			maxLabelW = mw - 56 - pw
+			bw := int(a.fonts.MeasureWidth(ch.badge, 9.5, true)) + 16
+			pw := c.DrawPill(mx+mw-22-bw, ry+10, ch.badge, bbg, bfg, 9.5)
+			maxLabelW = mw - 54 - pw
 		}
 		c.DrawTextClipped(mx+26, ry+17, maxLabelW, ch.label, 12.5, true, labelCol)
 		c.DrawTextClipped(mx+26, ry+32, mw-52, ch.sub, 10, false, colMuted)

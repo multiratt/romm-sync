@@ -39,7 +39,11 @@ type savesState struct {
 	confirmAct   string
 	confirmKind  string // "save" | "state"
 	confirmText  string
-	confirmWarn  bool
+	confirmWarn       bool
+	syncPromptOpen    bool
+	syncPromptCursor  int
+	syncPromptMsg     string
+	syncPromptChecked bool
 }
 
 func (a *App) openSaves(rom store.Rom) {
@@ -98,6 +102,26 @@ func (a *App) refreshSavesList() {
 			}
 			if s.stateCursor >= len(stateEntries) {
 				s.stateCursor = maxInt(0, len(stateEntries)-1)
+			}
+			if online && !s.syncPromptChecked {
+				s.syncPromptChecked = true
+				diffSaves := 0
+				for _, e := range saveEntries {
+					if e.Badge != "" && e.Badge != syncer.BadgeSynced && e.Badge != syncer.BadgeNoSave {
+						diffSaves++
+					}
+				}
+				diffStates := 0
+				for _, e := range stateEntries {
+					if !e.InSync && e.Badge != "" && e.Badge != syncer.BadgeSynced && e.Badge != syncer.BadgeNoSave {
+						diffStates++
+					}
+				}
+				if diffSaves > 0 || diffStates > 0 {
+					s.syncPromptOpen = true
+					s.syncPromptCursor = 0
+					s.syncPromptMsg = fmt.Sprintf("%d save(s) · %d state(s) differ from server", diffSaves, diffStates)
+				}
 			}
 			a.dirty = true
 		}
@@ -236,6 +260,41 @@ func stateDeleteConfirmText(e syncer.StateEntry, mode string) string {
 
 func (a *App) handleSaves(act Action) {
 	s := a.saves
+	if s.syncPromptOpen {
+		switch act {
+		case ActionBack:
+			s.syncPromptOpen = false
+		case ActionUp, ActionLeft:
+			s.syncPromptCursor = 0
+		case ActionDown, ActionRight:
+			s.syncPromptCursor = 1
+		case ActionConfirm:
+			doSync := s.syncPromptCursor == 0
+			s.syncPromptOpen = false
+			if doSync {
+				a.runTask("Sync Saves & States", "Syncing with RomM...", func(progress func(string, float64)) {
+					ctx := context.Background()
+					online, _ := a.mgr.CheckOnline(ctx)
+					if !online {
+						a.showToast("Offline: cannot sync", colWarn, 3*time.Second)
+						return
+					}
+					res := a.mgr.SyncRom(ctx, s.rom.ID)
+					a.refreshPendingCount()
+					a.refreshSavesList()
+					if len(res.Conflicts) > 0 {
+						a.showToast(fmt.Sprintf("%d conflict(s) found — check Conflicts", len(res.Conflicts)), colWarn, 4*time.Second)
+					} else if len(res.Errors) > 0 {
+						a.showToast("Sync error: "+res.Errors[0], colDanger, 4*time.Second)
+					} else {
+						a.showToast(fmt.Sprintf("Synced: ↑%d ↓%d", res.Uploaded, res.Downloaded), colSuccess, 3*time.Second)
+					}
+				})
+			}
+		}
+		a.dirty = true
+		return
+	}
 	if s.confirmAct != "" {
 		switch act {
 		case ActionBack:
@@ -317,11 +376,11 @@ func (a *App) handleSaves(act Action) {
 				switch item.id {
 				case "load_play":
 					eCopy := entry
-					a.pendingLaunch = &syncer.LaunchRequest{
+					a.launchOrPickLocalRom(syncer.LaunchRequest{
 						RomID:           s.rom.ID,
 						LoadState:       &eCopy,
 						SkipCompatCheck: true,
-					}
+					}, false)
 				case "dl_state":
 					a.execStateAction(entry, "dl_state")
 				case "up_state":
@@ -549,10 +608,7 @@ func (a *App) execSaveAction(entry syncer.SaveSlotEntry, action string) {
 			if a.detail != nil && a.detail.rom != nil && a.detail.rom.ID == s.rom.ID {
 				a.openDetail(s.rom.ID, false)
 			}
-			a.mu.Lock()
-			a.pendingLaunch = &syncer.LaunchRequest{RomID: s.rom.ID, SkipCompatCheck: true}
-			a.dirty = true
-			a.mu.Unlock()
+			a.launchOrPickLocalRom(syncer.LaunchRequest{RomID: s.rom.ID, SkipCompatCheck: true}, false)
 			return
 		case "switch":
 			if entry.HasServer {
@@ -798,6 +854,34 @@ func (a *App) renderSaves(c *gfx.Canvas) {
 		c.DrawTextClipped(mx+22, my+32, mw-44, "Confirm Action", 16.5, true, accent)
 		c.DrawWrappedText(mx+22, my+58, mw-44, 3, s.confirmText, 12, false, colText)
 		c.DrawTextClipped(mx+22, my+136, mw-44, "A: Confirm    B: Cancel", 12, true, colAccent)
+	}
+
+	if s.syncPromptOpen {
+		c.FillRect(0, 0, c.W, c.H, colOverlay)
+		mw := minInt(470, c.W-40)
+		mh := 168
+		mx := (c.W - mw) / 2
+		my := (c.H - mh) / 2
+		c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
+		c.StrokeRoundRect(mx, my, mw, mh, 12, colWarn)
+		c.DrawTextClipped(mx+22, my+32, mw-44, "Saves / States Out of Sync", 16.5, true, colWarn)
+		c.DrawWrappedText(mx+22, my+56, mw-44, 2, s.syncPromptMsg+". Sync this game now?", 12, false, colText)
+		opts := []string{"Sync Now", "Later"}
+		bw := (mw - 52) / 2
+		for i, lbl := range opts {
+			bx := mx + 20 + i*(bw+12)
+			by := my + 108
+			bg := colCard
+			if i == s.syncPromptCursor {
+				bg = colCardSel
+			}
+			c.FillRoundRect(bx, by, bw, 40, 8, bg)
+			if i == s.syncPromptCursor {
+				c.StrokeRoundRect(bx, by, bw, 40, 8, colAccent)
+			}
+			tw := a.fonts.MeasureWidth(lbl, 13, true)
+			c.DrawText(bx+(bw-tw)/2, by+25, lbl, 13, true, colText)
+		}
 	}
 
 	a.drawFooter("L1/R1: Tab  A: Actions  Y: Delete  X: Sync  B: Back")

@@ -58,6 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.rommsync.app.R
+import com.rommsync.app.data.LocalRomFileDTO
 import com.rommsync.app.data.SaveEntryDTO
 import com.rommsync.app.data.StateEntryDTO
 import com.rommsync.app.platform.RetroArchLauncher
@@ -87,16 +91,18 @@ fun ManageSavesStatesScreen(
     initialTab: Int,
     saves: List<SaveEntryDTO>,
     states: List<StateEntryDTO>,
+    localFiles: List<LocalRomFileDTO>,
     isLandscape: Boolean,
     selectedRetroArchPkg: String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onLoadPlaySave: (SaveEntryDTO) -> Unit,
+    onSync: () -> Unit,
+    onLoadPlaySave: (SaveEntryDTO, String) -> Unit,
     onUploadSave: (SaveEntryDTO) -> Unit,
     onDuplicateSave: (SaveEntryDTO, String) -> Unit,
     onDeleteSave: (SaveEntryDTO, Boolean) -> Unit,
-    onLoadPlayState: (StateEntryDTO) -> Unit,
-    onLoadPlayStateWithBios: (StateEntryDTO, String) -> Unit,
+    onLoadPlayState: (StateEntryDTO, String) -> Unit,
+    onLoadPlayStateWithBios: (StateEntryDTO, String, String) -> Unit,
     onUploadState: (StateEntryDTO) -> Unit,
     onDownloadState: (StateEntryDTO) -> Unit,
     onDeleteState: (StateEntryDTO, Boolean) -> Unit,
@@ -110,6 +116,93 @@ fun ManageSavesStatesScreen(
     var dupSlotName by remember { mutableStateOf("slot-copy") }
     var confirmDeleteSave by remember { mutableStateOf<Pair<SaveEntryDTO, Boolean>?>(null) }
     var confirmDeleteState by remember { mutableStateOf<Pair<StateEntryDTO, Boolean>?>(null) }
+    var syncPromptDismissed by rememberSaveable(romId) { mutableStateOf(false) }
+    var showSyncPrompt by remember { mutableStateOf(false) }
+    var syncDiffSummary by remember { mutableStateOf("") }
+    var pendingSaveLaunch by remember { mutableStateOf<SaveEntryDTO?>(null) }
+    var pendingStateLaunch by remember { mutableStateOf<Pair<StateEntryDTO, String>?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(saves, states) {
+        if (!syncPromptDismissed && (saves.isNotEmpty() || states.isNotEmpty())) {
+            val diffSaves = saves.count { val b = it.badge.uppercase(); b.isNotBlank() && b != "SYNCED" && b != "NO SAVE" }
+            val diffStates = states.count { val b = it.badge.uppercase(); b.isNotBlank() && b != "SYNCED" && b != "NO SAVE" }
+            if (diffSaves > 0 || diffStates > 0) {
+                syncDiffSummary = "$diffSaves save(s) · $diffStates state(s) differ from server"
+                showSyncPrompt = true
+                syncPromptDismissed = true
+            }
+        }
+    }
+
+    if (showSyncPrompt) {
+        AlertDialog(
+            onDismissRequest = { showSyncPrompt = false },
+            containerColor = RommColors.Surface,
+            title = { Text("Saves / States Out of Sync", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("$syncDiffSummary. Sync this game now?", color = RommColors.TextMuted) },
+            confirmButton = {
+                Button(onClick = { showSyncPrompt = false; onSync() }) { Text("Sync Now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncPrompt = false }) { Text("Later", color = RommColors.TextMuted) }
+            },
+        )
+    }
+
+    pendingSaveLaunch?.let { sv ->
+        AlertDialog(
+            onDismissRequest = { pendingSaveLaunch = null },
+            containerColor = RommColors.Surface,
+            title = { Text("Choose ROM File to Play", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    localFiles.forEach { lf ->
+                        OutlinedButton(
+                            onClick = {
+                                pendingSaveLaunch = null
+                                onLoadPlaySave(sv, lf.path)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(lf.fileName, color = RommColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(formatBytes(lf.sizeBytes), color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pendingSaveLaunch = null }) { Text("Cancel") } },
+        )
+    }
+
+    pendingStateLaunch?.let { (st, mode) ->
+        AlertDialog(
+            onDismissRequest = { pendingStateLaunch = null },
+            containerColor = RommColors.Surface,
+            title = { Text("Choose ROM File to Play", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    localFiles.forEach { lf ->
+                        OutlinedButton(
+                            onClick = {
+                                pendingStateLaunch = null
+                                if (mode.isBlank()) onLoadPlayState(st, lf.path)
+                                else onLoadPlayStateWithBios(st, mode, lf.path)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(lf.fileName, color = RommColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(formatBytes(lf.sizeBytes), color = RommColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pendingStateLaunch = null }) { Text("Cancel") } },
+        )
+    }
 
     dupTarget?.let { sv ->
         AlertDialog(
@@ -168,7 +261,7 @@ fun ManageSavesStatesScreen(
     val saveActions: @Composable (SaveEntryDTO) -> Unit = { sv ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { showSheet = false; onLoadPlaySave(sv) },
+                onClick = { showSheet = false; if (localFiles.size > 1) pendingSaveLaunch = sv else onLoadPlaySave(sv, "") },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             ) {
@@ -216,7 +309,7 @@ fun ManageSavesStatesScreen(
     val stateActions: @Composable (StateEntryDTO) -> Unit = { st ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { showSheet = false; onLoadPlayState(st) },
+                onClick = { showSheet = false; if (localFiles.size > 1) pendingStateLaunch = st to "" else onLoadPlayState(st, "") },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             ) {
@@ -224,7 +317,7 @@ fun ManageSavesStatesScreen(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { showSheet = false; onLoadPlayStateWithBios(st, "official") },
+                    onClick = { showSheet = false; if (localFiles.size > 1) pendingStateLaunch = st to "official" else onLoadPlayStateWithBios(st, "official", "") },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                 ) {
@@ -236,7 +329,7 @@ fun ManageSavesStatesScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = { showSheet = false; onLoadPlayStateWithBios(st, "hle") },
+                    onClick = { showSheet = false; if (localFiles.size > 1) pendingStateLaunch = st to "hle" else onLoadPlayStateWithBios(st, "hle", "") },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                 ) {
@@ -331,6 +424,9 @@ fun ManageSavesStatesScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = onSync) {
+                Icon(ImageVector.vectorResource(R.drawable.ic_sync), contentDescription = "Sync This Game Now", tint = RommColors.Primary)
+            }
             IconButton(onClick = onRefresh) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = RommColors.Primary)
             }

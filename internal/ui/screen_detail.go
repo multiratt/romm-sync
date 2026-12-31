@@ -116,29 +116,22 @@ func (a *App) openDetail(romID int, push bool) {
 		if len(localFiles) > 1 {
 			acts = append(acts, detailAction{id: "local_files", label: fmt.Sprintf("Manage Local Files (%d)", len(localFiles)), sub: "Pick file to play or delete individual ROM files (keeps saves)"})
 		}
-		acts = append(acts, detailAction{id: "saves", label: "Manage Saves & States", sub: "Load & Play saves or states, view previews, delete, or duplicate"})
-		acts = append(acts, detailAction{id: "sync", label: "Sync This Game Now", sub: "Upload/download battery saves & save states"})
+		acts = append(acts, detailAction{id: "saves", label: "Manage Saves & States", sub: "Sync saves/states, load, preview, duplicate, or delete"})
 		dlLabel := "Download / Replace ROM File"
-		dlSub := "Fetch latest file from RomM server (asks replace or keep both)"
+		dlSub := "Refresh & compare Local vs Server ROM files"
 		if len(rom.Files) > 1 {
-			dlLabel = fmt.Sprintf("Choose ROM File (%d)", len(rom.Files))
-			dlSub = "Pick a specific ROM file or download all (multi-disc)"
+			dlLabel = fmt.Sprintf("Download / Replace ROM (%d files)", len(rom.Files))
 		}
 		acts = append(acts, detailAction{id: "download", label: dlLabel, sub: dlSub})
-		acts = append(acts, detailAction{id: "refresh_files", label: "Refresh ROM Files", sub: "Re-fetch this game's file list from RomM server (Y)"})
 		acts = append(acts, detailAction{id: "core", label: fmt.Sprintf("Core: %s", core), sub: "Press A to cycle available RetroArch cores"})
-		acts = append(acts, detailAction{id: "bios", label: "Download Missing BIOS", sub: "Fetch platform firmware into /storage/roms/bios"})
 		acts = append(acts, detailAction{id: "delete", label: "Delete from Device (Keep on Server)", sub: "Free SD space — RomM server copy is never deleted"})
 	} else {
-		dlLabel := "Download Game"
-		dlSub := "Save locally for offline play + fetch cover art"
+		dlLabel := "Download / Choose ROM File"
+		dlSub := "Refresh server file list & download for offline play"
 		if len(rom.Files) > 1 {
-			dlLabel = fmt.Sprintf("Choose ROM File (%d)", len(rom.Files))
-			dlSub = "Multiple files on server — choose one or download all"
+			dlLabel = fmt.Sprintf("Download / Choose ROM (%d files)", len(rom.Files))
 		}
 		acts = append(acts, detailAction{id: "download", label: dlLabel, sub: dlSub})
-		acts = append(acts, detailAction{id: "refresh_files", label: "Refresh ROM Files", sub: "Re-fetch this game's file list from RomM server (Y)"})
-		acts = append(acts, detailAction{id: "bios", label: "Download Missing BIOS", sub: "Fetch platform firmware into /storage/roms/bios"})
 	}
 
 	cur := a.detail.cursor
@@ -209,11 +202,7 @@ func (a *App) handleDetail(act Action) {
 		}
 	case ActionX:
 		if d.rom != nil && d.rom.IsLocal {
-			a.syncSingleGame(d.rom.ID)
-		}
-	case ActionY:
-		if d.rom != nil {
-			a.refreshRomFiles(d.rom.ID, false)
+			a.openSaves(*d.rom)
 		}
 	case ActionConfirm:
 		if len(d.actions) == 0 {
@@ -231,15 +220,9 @@ func (a *App) execDetailAction(id string) {
 	r := *d.rom
 	switch id {
 	case "play":
-		if len(d.localFiles) > 1 {
-			a.openPlayFilePicker(r, d.platDir, d.localFiles, true)
-			return
-		}
-		a.launchRomWithPlayMode(r.ID)
+		a.launchOrPickLocalRom(syncer.LaunchRequest{RomID: r.ID}, true)
 	case "local_files":
 		a.openPlayFilePicker(r, d.platDir, d.localFiles, false)
-	case "refresh_files":
-		a.refreshRomFiles(r.ID, false)
 	case "states":
 		a.openStates(r, d.platDir, d.core)
 	case "saves":
@@ -263,7 +246,7 @@ func (a *App) execDetailAction(id string) {
 		a.openDetail(r.ID, false)
 		a.showToast("Core set to "+next, colAccent, 2*time.Second)
 	case "download":
-		a.openDownloadFilePicker(r, d.platDir, d.localFiles)
+		a.openDownloadFilePickerWithRefresh(r, d.platDir)
 	case "bios":
 		a.runCancellableTask("BIOS Download", "Checking platform firmware...", true, func(ctx context.Context, progress func(string, string, float64)) {
 			n, err := a.dl.DownloadMissingBIOS(ctx, r.PlatformID, func(name string, done, total int) {
@@ -427,5 +410,5 @@ func (a *App) renderDetail(c *gfx.Canvas) {
 		c.DrawTextClipped(30, y+32, c.W-60, act.sub, 10.5, false, colMuted)
 	}
 
-	a.drawFooter("A: Select  X: Sync  Y: Refresh Files  B: Back")
+	a.drawFooter("A: Select  X: Saves & Sync  B: Back")
 }
