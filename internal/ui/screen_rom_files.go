@@ -102,16 +102,17 @@ func (a *App) launchOrPickLocalRom(req syncer.LaunchRequest, usePlayMode bool) {
 // openDownloadFilePickerWithRefresh automatically refreshes this game's ROM file list from RomM
 // every time Download / Replace ROM is opened, then shows a unified Local vs Server comparison list.
 func (a *App) openDownloadFilePickerWithRefresh(r store.Rom, platDir string) {
-	a.runTask("ROM Files", "Refreshing file list from RomM...", func(progress func(string, float64)) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	a.runCancellableTask("ROM Files", "Refreshing file list from RomM...", true, func(ctx context.Context, progress func(string, string, float64)) {
+		log.Printf("openDownloadFilePickerWithRefresh rom=%d (%s)", r.ID, r.Name)
+		refCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		note := ""
 		romVal := r
-		online, _ := a.mgr.CheckOnline(ctx)
+		online, _ := a.mgr.CheckOnline(refCtx)
 		if !online {
 			note = "Offline: showing cached file list"
 		} else {
-			fresh, err := a.dl.RefreshRomMetadata(ctx, r.ID)
+			fresh, err := a.dl.RefreshRomMetadata(refCtx, r.ID)
 			if err != nil {
 				log.Printf("RefreshRomMetadata failed rom=%d: %v", r.ID, err)
 				note = "Server err: showing cached list (" + err.Error() + ")"
@@ -138,7 +139,9 @@ func (a *App) openDownloadFilePickerWithRefresh(r store.Rom, platDir string) {
 				opts.SelectedFileID = romVal.Files[0].ID
 				opts.SelectedFileName = romVal.Files[0].FileName
 			}
-			a.runRomDownload(romVal, platDir, opts)
+			// Must run inline inside this cancellable task; calling runRomDownload would collide with a.busy!
+			progress("[1/4] Downloading...", romVal.Name, -1)
+			a.performRomDownload(ctx, romVal, platDir, opts, progress)
 			return
 		}
 		a.openDownloadFilePicker(romVal, platDir, localFiles, note)
@@ -455,32 +458,36 @@ func (a *App) handleRomFileModal(act Action) {
 
 func (a *App) runRomDownload(r store.Rom, platDir string, opts downloader.RomDownloadOptions) {
 	a.runCancellableTask("[1/4] Downloading...", r.Name, true, func(ctx context.Context, progress func(string, string, float64)) {
-		online, _ := a.mgr.CheckOnline(ctx)
-		if !online {
-			a.showToast("Offline: cannot download", colWarn, 3*time.Second)
-			return
-		}
-		res, err := a.dl.DownloadRomWithOptions(ctx, r, platDir, opts, func(sp downloader.StageProgress) {
-			progress(sp.Title, sp.Detail, sp.Fraction)
-		})
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				log.Printf("DownloadRom cancelled rom=%d (%s)", r.ID, r.Name)
-				a.showToast("Download cancelled", colWarn, 3*time.Second)
-				return
-			}
-			log.Printf("DownloadRom failed rom=%d (%s) file=%q id=%d all=%v: %v", r.ID, r.Name, opts.SelectedFileName, opts.SelectedFileID, opts.DownloadAll, err)
-			a.showToast("Download failed: "+err.Error(), colDanger, 5*time.Second)
-			return
-		}
-		log.Printf("DownloadRom ok rom=%d (%s) path=%q bytes=%d", r.ID, r.Name, res.LocalPath, res.Bytes)
-		if a.cfg.AutoSyncOnPlay {
-			progress("[4/4] Syncing saves & states...", r.Name, -1)
-			_ = a.mgr.SyncRom(ctx, r.ID)
-		}
-		a.openDetail(r.ID, false)
-		a.showToast("Downloaded: "+filepath.Base(res.LocalPath), colSuccess, 3*time.Second)
+		a.performRomDownload(ctx, r, platDir, opts, progress)
 	})
+}
+
+func (a *App) performRomDownload(ctx context.Context, r store.Rom, platDir string, opts downloader.RomDownloadOptions, progress func(string, string, float64)) {
+	online, _ := a.mgr.CheckOnline(ctx)
+	if !online {
+		a.showToast("Offline: cannot download", colWarn, 3*time.Second)
+		return
+	}
+	res, err := a.dl.DownloadRomWithOptions(ctx, r, platDir, opts, func(sp downloader.StageProgress) {
+		progress(sp.Title, sp.Detail, sp.Fraction)
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			log.Printf("DownloadRom cancelled rom=%d (%s)", r.ID, r.Name)
+			a.showToast("Download cancelled", colWarn, 3*time.Second)
+			return
+		}
+		log.Printf("DownloadRom failed rom=%d (%s) file=%q id=%d all=%v: %v", r.ID, r.Name, opts.SelectedFileName, opts.SelectedFileID, opts.DownloadAll, err)
+		a.showToast("Download failed: "+err.Error(), colDanger, 5*time.Second)
+		return
+	}
+	log.Printf("DownloadRom ok rom=%d (%s) path=%q bytes=%d", r.ID, r.Name, res.LocalPath, res.Bytes)
+	if a.cfg.AutoSyncOnPlay {
+		progress("[4/4] Syncing saves & states...", r.Name, -1)
+		_ = a.mgr.SyncRom(ctx, r.ID)
+	}
+	a.openDetail(r.ID, false)
+	a.showToast("Downloaded: "+filepath.Base(res.LocalPath), colSuccess, 3*time.Second)
 }
 
 func (a *App) renderRomFileModal(c *gfx.Canvas) {

@@ -47,7 +47,7 @@ func canonicalLocalSaveName(romStem, remoteFileName, fallbackExt string) string 
 
 // resolveLocalSaveForOp maps a server save filename (which may include a
 // "[YYYY-MM-DD_HH-MM-SS-mmm]" timestamp suffix) back to the canonical local save.
-func shouldSkipIdenticalSaveUpload(lsMD5 string, opServerHash *string, opSaveID *int, ledger *store.SaveLedgerEntry) (bool, string) {
+func shouldSkipIdenticalSaveUpload(lsMD5 string, opServerHash *string, opSaveID *int, ledger *store.SaveLedgerEntry, identicalNoOpSameExt bool) (bool, string) {
 	if lsMD5 == "" {
 		return false, ""
 	}
@@ -56,10 +56,14 @@ func shouldSkipIdenticalSaveUpload(lsMD5 string, opServerHash *string, opSaveID 
 	}
 	if ledger != nil &&
 		strings.EqualFold(ledger.LastSyncedLocalMD5, lsMD5) &&
-		strings.EqualFold(ledger.LastSyncedSrvMD5, lsMD5) &&
-		(opServerHash == nil || *opServerHash == "" || strings.EqualFold(*opServerHash, lsMD5)) &&
-		(opSaveID == nil || ledger.LastSyncedServerID == *opSaveID) {
-		return true, fmt.Sprintf("identical to last synced save id=%d", ledger.LastSyncedServerID)
+		strings.EqualFold(ledger.LastSyncedSrvMD5, lsMD5) {
+		if (opServerHash == nil || *opServerHash == "" || strings.EqualFold(*opServerHash, lsMD5)) &&
+			(opSaveID == nil || ledger.LastSyncedServerID == *opSaveID) {
+			return true, fmt.Sprintf("identical to last synced save id=%d", ledger.LastSyncedServerID)
+		}
+		if identicalNoOpSameExt {
+			return true, fmt.Sprintf("same slot+ext already reported identical no_op and ledger matches id=%d", ledger.LastSyncedServerID)
+		}
 	}
 	return false, ""
 }
@@ -326,13 +330,32 @@ func SyncSavesForRom(ctx context.Context, client *romm.Client, st *store.Store, 
 	}
 	log.Printf("sync saves negotiate rom=%d (%s) slot=%s emu=%s ops=%d", rom.ID, rom.Name, slot, emu, len(neg.Operations))
 
+	slotNoOpIdenticalExt := map[string]bool{}
+	for _, op := range neg.Operations {
+		opSlot := slot
+		if op.Slot != nil && *op.Slot != "" {
+			opSlot = *op.Slot
+		}
+		if op.Action == "no_op" && strings.Contains(strings.ToLower(op.Reason), "identical") {
+			slotNoOpIdenticalExt[opSlot+"|"+strings.ToLower(filepath.Ext(op.FileName))] = true
+		}
+	}
+
 	completed, failed := 0, 0
 	for _, op := range neg.Operations {
 		opSlot := slot
 		if op.Slot != nil && *op.Slot != "" {
 			opSlot = *op.Slot
 		}
-		log.Printf("sync saves negotiate op rom=%d action=%s slot=%q file=%q saveID=%v reason=%q", rom.ID, op.Action, opSlot, op.FileName, op.SaveID, op.Reason)
+		saveIDStr := "<nil>"
+		if op.SaveID != nil {
+			saveIDStr = fmt.Sprintf("%d", *op.SaveID)
+		}
+		srvHashStr := ""
+		if op.ServerContentHash != nil {
+			srvHashStr = *op.ServerContentHash
+		}
+		log.Printf("sync saves negotiate op rom=%d action=%s slot=%q file=%q saveID=%s srvHash=%q reason=%q", rom.ID, op.Action, opSlot, op.FileName, saveIDStr, srvHashStr, op.Reason)
 		// Only sync the active save slot — never let inactive slots overwrite local .srm!
 		if opSlot != slot {
 			continue
@@ -367,7 +390,8 @@ func SyncSavesForRom(ctx context.Context, client *romm.Client, st *store.Store, 
 				continue
 			}
 			ledger, _ := st.GetSaveLedger(rom.ID, opSlot, ls.FileName)
-			if skip, reason := shouldSkipIdenticalSaveUpload(ls.MD5, op.ServerContentHash, op.SaveID, ledger); skip {
+			noOpSameExt := slotNoOpIdenticalExt[opSlot+"|"+strings.ToLower(filepath.Ext(ls.FileName))]
+			if skip, reason := shouldSkipIdenticalSaveUpload(ls.MD5, op.ServerContentHash, op.SaveID, ledger, noOpSameExt); skip {
 				log.Printf("sync save upload skipped rom=%d slot=%s file=%s: %s (md5=%s)", rom.ID, opSlot, ls.FileName, reason, ls.MD5)
 				continue
 			}

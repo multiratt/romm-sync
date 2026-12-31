@@ -664,7 +664,9 @@ func (a *App) runTask(title, detail string, fn func(progress func(string, float6
 func (a *App) runCancellableTask(title, detail string, cancellable bool, fn func(ctx context.Context, progress func(title, detail string, frac float64))) {
 	a.mu.Lock()
 	if a.busy {
+		active := a.busyTitle
 		a.mu.Unlock()
+		log.Printf("runCancellableTask skipped (busy=%q): %s", active, title)
 		return
 	}
 	var ctx context.Context
@@ -1478,7 +1480,12 @@ func (a *App) checkForAppUpdate(manual bool) {
 	info, err := updater.CheckLatest(ctx, repoSlug, version.AppVersion, platform.Detect().AssetKey, a.cfg.SkippedUpdateVersion)
 	if err != nil {
 		log.Printf("app update check failed: %v", err)
-		if manual {
+		if !manual {
+			// Retry in ~60s instead of waiting 15m after a transient boot/DNS error.
+			a.mu.Lock()
+			a.lastUpdateCheck = time.Now().Add(-14 * time.Minute)
+			a.mu.Unlock()
+		} else {
 			a.showToast("Update check failed: "+err.Error(), colDanger, 4*time.Second)
 		}
 		return
