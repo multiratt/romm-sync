@@ -84,7 +84,7 @@ fun GameDetailScreen(
     onPlay: (Int) -> Unit,
     onPlaySaveOnly: (Int) -> Unit,
     onDownload: (Int, String, Int, Boolean, Boolean) -> Unit,
-    onRefreshFiles: (Int, () -> Unit) -> Unit,
+    onRefreshFiles: (Int, (RomDetailDTO?) -> Unit) -> Unit,
     onPlayFile: (Int, String) -> Unit,
     onDeleteLocalFile: (Int, String) -> Unit,
     onCancelDownload: () -> Unit,
@@ -463,7 +463,7 @@ fun GameDetailScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = { onRefreshFiles(detail.id) { showDownloadPicker = true } },
+                    onClick = { onRefreshFiles(detail.id) { _ -> showDownloadPicker = true } },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                 ) {
@@ -473,7 +473,21 @@ fun GameDetailScreen(
                 }
             } else {
                 Button(
-                    onClick = { onRefreshFiles(detail.id) { showDownloadPicker = true } },
+                    onClick = {
+                        onRefreshFiles(detail.id) { refreshed ->
+                            val latest = refreshed ?: detail
+                            if (latest.localFiles.isEmpty() && latest.files.size <= 1) {
+                                val f = latest.files.firstOrNull()
+                                if (f != null) {
+                                    onDownload(latest.id, latest.name, f.id, false, false)
+                                } else {
+                                    onDownload(latest.id, latest.name, 0, false, false)
+                                }
+                            } else {
+                                showDownloadPicker = true
+                            }
+                        }
+                    },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {

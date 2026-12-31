@@ -124,8 +124,20 @@ fun ManageSavesStatesScreen(
 
     androidx.compose.runtime.LaunchedEffect(saves, states) {
         if (!syncPromptDismissed && (saves.isNotEmpty() || states.isNotEmpty())) {
-            val diffSaves = saves.count { val b = it.badge.uppercase(); b.isNotBlank() && b != "SYNCED" && b != "NO SAVE" }
-            val diffStates = states.count { val b = it.badge.uppercase(); b.isNotBlank() && b != "SYNCED" && b != "NO SAVE" }
+            val diffSaves = saves.count {
+                if (it.compatStatus.equals("EMPTY", ignoreCase = true)) return@count false
+                val b = it.badge.uppercase()
+                b == "CONFLICT" || b == "QUEUE" || b == "QUEUED" ||
+                    b == "LOCAL NEWER" || b == "SERVER NEWER" ||
+                    (it.hasLocal && it.hasServer && (b == "LOCAL" || b == "SERVER"))
+            }
+            val diffStates = states.count {
+                if (it.compatStatus.equals("EMPTY", ignoreCase = true)) return@count false
+                val b = it.badge.uppercase()
+                b == "CONFLICT" || b == "QUEUE" || b == "QUEUED" ||
+                    b == "LOCAL NEWER" || b == "SERVER NEWER" ||
+                    (it.hasLocal && it.hasServer && (b == "LOCAL" || b == "SERVER"))
+            }
             if (diffSaves > 0 || diffStates > 0) {
                 syncDiffSummary = "$diffSaves save(s) · $diffStates state(s) differ from server"
                 showSyncPrompt = true

@@ -1185,36 +1185,54 @@ func (a *App) drawHeader(title string) {
 
 	x := a.drawHeaderClockAndBattery(c, c.W-14)
 	conflicts := len(a.mgr.Conflicts())
-	if conflicts > 0 {
-		label := fmt.Sprintf("CONFLICT %d", conflicts)
-		tw := a.fonts.MeasureWidth(label, 11, true) + 16
-		x -= tw
-		c.DrawPill(x, 12, label, colDanger, colText, 11)
-		x -= 8
-	}
 	a.mu.Lock()
 	pend := a.pendingCnt
 	a.mu.Unlock()
+	compactBadges := c.W <= 680 && (conflicts > 0 || pend > 0)
+	if conflicts > 0 {
+		label := fmt.Sprintf("CONFLICT %d", conflicts)
+		if compactBadges {
+			label = fmt.Sprintf("C:%d", conflicts)
+		}
+		tw := a.fonts.MeasureWidth(label, 11, true) + 14
+		x -= tw
+		c.DrawPill(x, 12, label, colDanger, colText, 11)
+		x -= 6
+	}
 	if pend > 0 {
 		label := fmt.Sprintf("QUEUE %d", pend)
-		tw := a.fonts.MeasureWidth(label, 11, true) + 16
+		if compactBadges {
+			label = fmt.Sprintf("Q:%d", pend)
+		}
+		tw := a.fonts.MeasureWidth(label, 11, true) + 14
 		x -= tw
 		c.DrawPill(x, 12, label, colWarnDim, colWarn, 11)
-		x -= 8
+		x -= 6
 	}
 	if a.cfg.IsConfigured() {
 		if a.mgr.IsOnline() {
-			tw := a.fonts.MeasureWidth("ONLINE", 11, true) + 16
+			label := "ONLINE"
+			if compactBadges {
+				label = "ON"
+			}
+			tw := a.fonts.MeasureWidth(label, 11, true) + 14
 			x -= tw
-			c.DrawPill(x, 12, "ONLINE", colSuccess, colText, 11)
+			c.DrawPill(x, 12, label, colSuccess, colText, 11)
 		} else {
-			tw := a.fonts.MeasureWidth("OFFLINE", 11, true) + 16
+			label := "OFFLINE"
+			if compactBadges {
+				label = "OFF"
+			}
+			tw := a.fonts.MeasureWidth(label, 11, true) + 14
 			x -= tw
-			c.DrawPill(x, 12, "OFFLINE", colWarnDim, colWarn, 11)
+			c.DrawPill(x, 12, label, colWarnDim, colWarn, 11)
 		}
+		x -= 6
 	}
-	maxTitleW := maxInt(110, x-24)
-	c.DrawTextClipped(16, 30, maxTitleW, title, 18, true, colText)
+	maxTitleW := maxInt(0, x-16)
+	if maxTitleW > 12 {
+		c.DrawTextClipped(16, 30, maxTitleW, title, 18, true, colText)
+	}
 }
 
 func (a *App) drawFooter(legend string) {

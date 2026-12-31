@@ -16,8 +16,10 @@ func normalizeConsoleKey(slug string) string {
 		return "gbc"
 	case "gba", "gameboyadvance", "game-boy-advance":
 		return "gba"
-	case "nds", "ds", "nintendo-ds", "3ds", "n3ds":
+	case "nds", "ds", "nintendo-ds":
 		return "nds"
+	case "3ds", "n3ds", "new3ds", "nintendo-3ds":
+		return "3ds"
 	case "nes", "fc", "famicom", "fds":
 		return "nes"
 	case "snes", "sfc", "superfamicom", "super-nintendo":
@@ -26,20 +28,44 @@ func normalizeConsoleKey(slug string) string {
 		return "n64"
 	case "gc", "ngc", "gamecube":
 		return "gc"
-	case "wii", "wiiu":
+	case "wii":
 		return "wii"
+	case "wiiu", "wii-u":
+		return "wiiu"
+	case "switch", "nintendo-switch", "ns", "nx":
+		return "switch"
+	case "virtualboy", "virtual-boy", "vb":
+		return "virtualboy"
 	case "psx", "ps1", "ps", "psone", "playstation":
 		return "psx"
 	case "ps2", "playstation2":
 		return "ps2"
-	case "psp", "psp-minis", "pspminis", "psvita", "vita":
+	case "psp", "psp-minis", "pspminis":
 		return "psp"
-	case "md", "megadrive", "genesis", "sega-genesis", "segacd", "sega-cd", "32x", "sega32x":
+	case "psvita", "ps-vita", "vita":
+		return "vita"
+	case "md", "megadrive", "genesis", "sega-genesis", "32x", "sega32x":
 		return "md"
+	case "segacd", "sega-cd", "megacd", "mega-cd":
+		return "segacd"
 	case "sms", "mastersystem", "master-system", "gg", "gamegear", "game-gear":
 		return "gg"
-	case "saturn", "dreamcast", "dc":
+	case "saturn", "sega-saturn":
+		return "saturn"
+	case "dreamcast", "dc":
 		return "dc"
+	case "3do", "panasonic-3do":
+		return "3do"
+	case "dos", "msdos", "ms-dos", "pc":
+		return "dos"
+	case "scummvm":
+		return "scummvm"
+	case "amiga", "amiga500", "amiga1200", "cd32":
+		return "amiga"
+	case "c64", "commodore64", "commodore-64", "vic20":
+		return "c64"
+	case "msx", "msx2":
+		return "msx"
 	case "arcade", "mame", "fbneo", "fba", "neogeo", "cps", "cps1", "cps2", "cps3", "naomi", "atomiswave":
 		return "arcade"
 	case "pce", "pcengine", "tg16", "turbografx", "turbografx16":
@@ -64,18 +90,44 @@ func normalizeConsoleKey(slug string) string {
 		return "nes"
 	case strings.Contains(s, "n64"):
 		return "n64"
-	case strings.Contains(s, "psp") || strings.Contains(s, "vita"):
+	case strings.Contains(s, "switch"):
+		return "switch"
+	case strings.Contains(s, "wiiu") || strings.Contains(s, "wii-u"):
+		return "wiiu"
+	case strings.Contains(s, "virtual"):
+		return "virtualboy"
+	case strings.Contains(s, "vita"):
+		return "vita"
+	case strings.Contains(s, "psp"):
 		return "psp"
 	case strings.Contains(s, "psx") || strings.Contains(s, "ps1") || strings.Contains(s, "playstation"):
 		return "psx"
-	case strings.Contains(s, "nds") || strings.Contains(s, "3ds"):
+	case strings.Contains(s, "3ds"):
+		return "3ds"
+	case strings.Contains(s, "nds"):
 		return "nds"
+	case strings.Contains(s, "segacd") || strings.Contains(s, "sega-cd") || strings.Contains(s, "megacd"):
+		return "segacd"
 	case strings.Contains(s, "genesis") || strings.Contains(s, "mega"):
 		return "md"
+	case strings.Contains(s, "saturn"):
+		return "saturn"
+	case strings.Contains(s, "dreamcast"):
+		return "dc"
+	case strings.Contains(s, "3do"):
+		return "3do"
+	case strings.Contains(s, "scumm"):
+		return "scummvm"
+	case strings.Contains(s, "amiga"):
+		return "amiga"
+	case strings.Contains(s, "commodore") || strings.Contains(s, "c64"):
+		return "c64"
+	case strings.Contains(s, "msx"):
+		return "msx"
+	case strings.Contains(s, "dos"):
+		return "dos"
 	case strings.Contains(s, "arcade") || strings.Contains(s, "mame") || strings.Contains(s, "neo") || strings.Contains(s, "fb"):
 		return "arcade"
-	case strings.Contains(s, "dreamcast") || strings.Contains(s, "saturn"):
-		return "dc"
 	case strings.Contains(s, "atari"):
 		return "atari"
 	case strings.Contains(s, "pce") || strings.Contains(s, "turbo"):
@@ -114,20 +166,46 @@ func ConsoleAccentColor(slug string) color.RGBA {
 		return color.RGBA{245, 194, 66, 255}
 	case "gc":
 		return color.RGBA{126, 87, 194, 255}
+	case "3ds":
+		return color.RGBA{225, 29, 72, 255}
 	case "wii":
 		return color.RGBA{72, 202, 228, 255}
+	case "wiiu":
+		return color.RGBA{0, 154, 199, 255}
+	case "switch":
+		return color.RGBA{230, 57, 70, 255}
+	case "virtualboy":
+		return color.RGBA{220, 38, 38, 255}
 	case "psx":
 		return color.RGBA{168, 176, 190, 255}
 	case "ps2":
 		return color.RGBA{56, 118, 242, 255}
 	case "psp":
 		return color.RGBA{88, 196, 221, 255}
+	case "vita":
+		return color.RGBA{14, 165, 233, 255}
 	case "md":
 		return color.RGBA{224, 79, 95, 255}
+	case "segacd":
+		return color.RGBA{239, 68, 68, 255}
 	case "gg":
 		return color.RGBA{59, 130, 246, 255}
+	case "saturn":
+		return color.RGBA{100, 116, 139, 255}
 	case "dc":
 		return color.RGBA{249, 115, 22, 255}
+	case "3do":
+		return color.RGBA{245, 158, 11, 255}
+	case "dos":
+		return color.RGBA{52, 211, 153, 255}
+	case "scummvm":
+		return color.RGBA{168, 85, 247, 255}
+	case "amiga":
+		return color.RGBA{244, 114, 182, 255}
+	case "c64":
+		return color.RGBA{192, 132, 252, 255}
+	case "msx":
+		return color.RGBA{56, 189, 248, 255}
 	case "arcade":
 		return color.RGBA{245, 158, 11, 255}
 	case "pce":
@@ -139,6 +217,19 @@ func ConsoleAccentColor(slug string) color.RGBA {
 	default:
 		return color.RGBA{88, 196, 221, 255}
 	}
+}
+
+func shortSlugLabel(slug string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(strings.TrimSpace(slug)) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			if b.Len() >= 4 {
+				break
+			}
+		}
+	}
+	return b.String()
 }
 
 func scalePx(size, num, den int) int {
@@ -483,16 +574,134 @@ func DrawConsoleIcon(c *Canvas, slug string, x, y, size int) {
 		c.FillRect(x+px(13), y+px(23), px(4), px(3), rim)
 		c.FillRect(x+px(23), y+px(25), px(10), px(3), rim)
 
+	case "switch":
+		// Hybrid console: neon blue + neon red Joy-Cons around dark screen
+		ljc := color.RGBA{0, 195, 227, 255}
+		rjc := color.RGBA{255, 69, 84, 255}
+		scr := color.RGBA{26, 32, 44, 255}
+		c.FillRoundRect(x+px(4), y+px(12), px(10), px(24), px(5), ljc)
+		c.FillRoundRect(x+px(34), y+px(12), px(10), px(24), px(5), rjc)
+		c.FillRect(x+px(14), y+px(12), px(20), px(24), scr)
+		c.FillRoundRect(x+px(7), y+px(17), px(4), px(4), px(2), scr)
+		c.FillRoundRect(x+px(37), y+px(25), px(4), px(4), px(2), scr)
+
+	case "wiiu":
+		// Wide GamePad controller
+		body := color.RGBA{26, 34, 46, 255}
+		scr := color.RGBA{0, 154, 199, 255}
+		pad := color.RGBA{148, 163, 184, 255}
+		c.FillRoundRect(x+px(4), y+px(13), px(40), px(22), px(7), body)
+		c.FillRoundRect(x+px(14), y+px(16), px(20), px(16), px(2), scr)
+		drawDPad(c, x+px(9), y+px(25), px(3), pad)
+		c.FillRoundRect(x+px(37), y+px(22), px(4), px(4), px(2), pad)
+
+	case "3ds":
+		// Wide clamshell dual-screen
+		shell := color.RGBA{225, 29, 72, 255}
+		scr := color.RGBA{30, 41, 59, 255}
+		c.FillRoundRect(x+px(6), y+px(7), px(36), px(17), px(4), shell)
+		c.FillRoundRect(x+px(9), y+px(10), px(30), px(11), px(2), scr)
+		c.FillRoundRect(x+px(6), y+px(25), px(36), px(16), px(4), shell)
+		c.FillRoundRect(x+px(15), y+px(28), px(18), px(10), px(2), scr)
+		c.FillRoundRect(x+px(8), y+px(30), px(4), px(4), px(2), color.RGBA{241, 245, 249, 255})
+
+	case "vita":
+		// Sleek oval OLED handheld
+		body := color.RGBA{24, 30, 42, 255}
+		trim := color.RGBA{14, 165, 233, 255}
+		scr := color.RGBA{30, 64, 175, 255}
+		c.FillRoundRect(x+px(3), y+px(13), px(42), px(22), px(11), trim)
+		c.FillRoundRect(x+px(5), y+px(15), px(38), px(18), px(9), body)
+		c.FillRoundRect(x+px(14), y+px(17), px(20), px(14), px(2), scr)
+		drawDPad(c, x+px(9), y+px(23), px(3), color.RGBA{148, 163, 184, 255})
+
+	case "saturn":
+		// Charcoal disc console with raised lid
+		shell := color.RGBA{51, 65, 85, 255}
+		lid := color.RGBA{71, 85, 105, 255}
+		accent := color.RGBA{56, 189, 248, 255}
+		c.FillRoundRect(x+px(5), y+px(13), px(38), px(24), px(5), shell)
+		c.FillRoundRect(x+px(14), y+px(15), px(20), px(20), px(10), lid)
+		c.FillRoundRect(x+px(19), y+px(20), px(10), px(10), px(5), accent)
+		c.FillRoundRect(x+px(22), y+px(23), px(4), px(4), px(2), lid)
+
+	case "segacd":
+		// Side-by-side Genesis + CD tray
+		body := color.RGBA{30, 34, 42, 255}
+		disc := color.RGBA{51, 65, 85, 255}
+		accent := color.RGBA{239, 68, 68, 255}
+		c.FillRoundRect(x+px(4), y+px(13), px(40), px(24), px(4), body)
+		c.FillRoundRect(x+px(8), y+px(16), px(16), px(16), px(8), disc)
+		c.FillRect(x+px(27), y+px(18), px(13), px(12), accent)
+
+	case "3do":
+		// Sleek disc deck
+		body := color.RGBA{46, 52, 64, 255}
+		trim := color.RGBA{245, 158, 11, 255}
+		c.FillRoundRect(x+px(5), y+px(14), px(38), px(20), px(4), body)
+		c.FillRect(x+px(9), y+px(20), px(22), px(4), trim)
+		c.FillRoundRect(x+px(34), y+px(19), px(5), px(5), px(2), color.RGBA{226, 232, 240, 255})
+
+	case "dos", "scummvm":
+		// Retro CRT monitor + terminal bar
+		bezel := color.RGBA{203, 213, 225, 255}
+		scr := color.RGBA{15, 23, 42, 255}
+		glow := ConsoleAccentColor(key)
+		c.FillRoundRect(x+px(8), y+px(6), px(32), px(26), px(4), bezel)
+		c.FillRoundRect(x+px(12), y+px(10), px(24), px(18), px(2), scr)
+		c.FillRect(x+px(15), y+px(15), px(12), px(3), glow)
+		c.FillRect(x+px(15), y+px(20), px(8), px(3), glow)
+		c.FillRect(x+px(18), y+px(32), px(12), px(5), bezel)
+		c.FillRoundRect(x+px(12), y+px(37), px(24), px(4), px(2), bezel)
+
+	case "amiga", "c64", "msx":
+		// Classic micro-computer keyboard wedge
+		caseCol := color.RGBA{214, 211, 209, 255}
+		if key == "msx" {
+			caseCol = color.RGBA{51, 65, 85, 255}
+		}
+		accent := ConsoleAccentColor(key)
+		keys := color.RGBA{30, 41, 59, 255}
+		c.FillRoundRect(x+px(4), y+px(12), px(40), px(24), px(4), caseCol)
+		c.FillRect(x+px(8), y+px(16), px(32), px(4), accent)
+		c.FillRect(x+px(8), y+px(24), px(26), px(8), keys)
+		c.FillRect(x+px(36), y+px(24), px(4), px(8), accent)
+
+	case "virtualboy":
+		// Red stereoscopic visor
+		body := color.RGBA{220, 38, 38, 255}
+		dark := color.RGBA{40, 12, 16, 255}
+		c.FillRoundRect(x+px(6), y+px(11), px(36), px(20), px(6), body)
+		c.FillRoundRect(x+px(10), y+px(16), px(12), px(10), px(4), dark)
+		c.FillRoundRect(x+px(26), y+px(16), px(12), px(10), px(4), dark)
+		c.FillRect(x+px(21), y+px(31), px(6), px(8), color.RGBA{148, 163, 184, 255})
+
 	default:
-		// Generic retro gamepad
+		// Generic retro gamepad with short uppercase platform slug badge
 		shell := color.RGBA{84, 96, 118, 255}
 		accent := color.RGBA{88, 196, 221, 255}
 		dark := color.RGBA{28, 34, 44, 255}
-		c.FillRoundRect(x+px(4), y+px(14), px(40), px(20), px(10), shell)
-		drawDPad(c, x+px(14), y+px(24), px(4), dark)
-		c.FillRoundRect(x+px(33), y+px(19), px(4), px(4), px(2), accent)
-		c.FillRoundRect(x+px(37), y+px(23), px(4), px(4), px(2), color.RGBA{239, 68, 68, 255})
-		c.FillRoundRect(x+px(33), y+px(27), px(4), px(4), px(2), color.RGBA{46, 186, 118, 255})
-		c.FillRoundRect(x+px(29), y+px(23), px(4), px(4), px(2), color.RGBA{245, 194, 66, 255})
+		c.FillRoundRect(x+px(4), y+px(14), px(40), px(22), px(10), shell)
+		drawDPad(c, x+px(13), y+px(25), px(4), dark)
+		c.FillRoundRect(x+px(34), y+px(20), px(4), px(4), px(2), accent)
+		c.FillRoundRect(x+px(38), y+px(24), px(4), px(4), px(2), color.RGBA{239, 68, 68, 255})
+		c.FillRoundRect(x+px(34), y+px(28), px(4), px(4), px(2), color.RGBA{46, 186, 118, 255})
+		c.FillRoundRect(x+px(30), y+px(24), px(4), px(4), px(2), color.RGBA{245, 194, 66, 255})
+		if lbl := shortSlugLabel(slug); lbl != "" && c.Fonts != nil {
+			fs := 9.0
+			if size >= 44 {
+				fs = 10.0
+			}
+			tw := c.Fonts.MeasureWidth(lbl, fs, true)
+			bw := tw + 8
+			bh := px(13)
+			if bh < 12 {
+				bh = 12
+			}
+			bx := x + (size-bw)/2
+			by := y + px(4)
+			c.FillRoundRect(bx, by, bw, bh, 4, dark)
+			c.DrawText(bx+4, by+bh-3, lbl, fs, true, accent)
+		}
 	}
 }

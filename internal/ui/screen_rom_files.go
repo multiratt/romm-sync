@@ -128,6 +128,19 @@ func (a *App) openDownloadFilePickerWithRefresh(r store.Rom, platDir string) {
 			a.detail.localFiles = localFiles
 		}
 		a.mu.Unlock()
+		if len(localFiles) == 0 && len(romVal.Files) <= 1 {
+			if !online {
+				a.showToast("Offline: cannot download", colWarn, 3*time.Second)
+				return
+			}
+			opts := downloader.RomDownloadOptions{}
+			if len(romVal.Files) == 1 {
+				opts.SelectedFileID = romVal.Files[0].ID
+				opts.SelectedFileName = romVal.Files[0].FileName
+			}
+			a.runRomDownload(romVal, platDir, opts)
+			return
+		}
 		a.openDownloadFilePicker(romVal, platDir, localFiles, note)
 	})
 }

@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.BroadcastReceiver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -342,11 +343,19 @@ fun HeaderStatusBar(
             modifier = Modifier.weight(1f),
         )
         if (conflictCount > 0) {
-            TextButton(onClick = onConflictsClick) {
-                Icon(Icons.Default.Warning, contentDescription = "Conflicts", tint = RommColors.BadgeConflict, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("$conflictCount", color = RommColors.BadgeConflict, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RommColors.BadgeConflict.copy(alpha = 0.2f))
+                    .clickable(onClick = onConflictsClick)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Icon(Icons.Default.Warning, contentDescription = "Conflicts", tint = RommColors.BadgeConflict, modifier = Modifier.size(12.dp))
+                Text("C:$conflictCount", color = RommColors.BadgeConflict, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false)
             }
+            Spacer(Modifier.width(6.dp))
         }
         if (pendingCount > 0) {
             SyncBadgePill("QUEUE $pendingCount")

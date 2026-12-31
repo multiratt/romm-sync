@@ -47,6 +47,23 @@ func canonicalLocalSaveName(romStem, remoteFileName, fallbackExt string) string 
 
 // resolveLocalSaveForOp maps a server save filename (which may include a
 // "[YYYY-MM-DD_HH-MM-SS-mmm]" timestamp suffix) back to the canonical local save.
+func shouldSkipIdenticalSaveUpload(lsMD5 string, opServerHash *string, opSaveID *int, ledger *store.SaveLedgerEntry) (bool, string) {
+	if lsMD5 == "" {
+		return false, ""
+	}
+	if opServerHash != nil && *opServerHash != "" && strings.EqualFold(*opServerHash, lsMD5) {
+		return true, "server content hash matches local MD5"
+	}
+	if ledger != nil &&
+		strings.EqualFold(ledger.LastSyncedLocalMD5, lsMD5) &&
+		strings.EqualFold(ledger.LastSyncedSrvMD5, lsMD5) &&
+		(opServerHash == nil || *opServerHash == "" || strings.EqualFold(*opServerHash, lsMD5)) &&
+		(opSaveID == nil || ledger.LastSyncedServerID == *opSaveID) {
+		return true, fmt.Sprintf("identical to last synced save id=%d", ledger.LastSyncedServerID)
+	}
+	return false, ""
+}
+
 func resolveLocalSaveForOp(opFileName, romStem, platDir string, localByFile map[string]LocalSave, localSaves []LocalSave) (LocalSave, bool) {
 	if ls, ok := localByFile[opFileName]; ok && ls.Path != "" {
 		return ls, true
@@ -347,6 +364,11 @@ func SyncSavesForRom(ctx context.Context, client *romm.Client, st *store.Store, 
 			}
 			if IsEmptySaveFile(ls.Path) {
 				log.Printf("sync save upload skipped rom=%d slot=%s file=%s: empty/uninitialized save (all 0x00/0xFF)", rom.ID, opSlot, ls.FileName)
+				continue
+			}
+			ledger, _ := st.GetSaveLedger(rom.ID, opSlot, ls.FileName)
+			if skip, reason := shouldSkipIdenticalSaveUpload(ls.MD5, op.ServerContentHash, op.SaveID, ledger); skip {
+				log.Printf("sync save upload skipped rom=%d slot=%s file=%s: %s (md5=%s)", rom.ID, opSlot, ls.FileName, reason, ls.MD5)
 				continue
 			}
 			shotPath := findSaveScreenshotPath(ls.Path, cfg.Paths.PlatformSaveStatesDir(lr.PlatformDir), lr.RomStem)

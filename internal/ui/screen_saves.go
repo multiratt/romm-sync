@@ -107,13 +107,28 @@ func (a *App) refreshSavesList() {
 				s.syncPromptChecked = true
 				diffSaves := 0
 				for _, e := range saveEntries {
-					if e.Badge != "" && e.Badge != syncer.BadgeSynced && e.Badge != syncer.BadgeNoSave {
+					if e.CompatBadge == "EMPTY" {
+						continue
+					}
+					isRealDiff := e.HasConflict || e.IsQueued ||
+						e.Badge == syncer.BadgeConflict ||
+						e.Badge == syncer.BadgeQueued ||
+						e.Badge == syncer.BadgeLocalNewer ||
+						e.Badge == syncer.BadgeServerNewer ||
+						(e.IsActive && e.HasLocal && e.HasServer && e.LocalMD5 != "" && e.ServerMD5 != "" && e.LocalMD5 != e.ServerMD5)
+					if isRealDiff {
 						diffSaves++
 					}
 				}
 				diffStates := 0
 				for _, e := range stateEntries {
-					if !e.InSync && e.Badge != "" && e.Badge != syncer.BadgeSynced && e.Badge != syncer.BadgeNoSave {
+					if e.CompatBadge == "EMPTY" || e.InSync {
+						continue
+					}
+					if e.Badge == syncer.BadgeConflict ||
+						e.Badge == syncer.BadgeQueued ||
+						e.Badge == syncer.BadgeLocalNewer ||
+						e.Badge == syncer.BadgeServerNewer {
 						diffStates++
 					}
 				}
@@ -1013,10 +1028,7 @@ func (a *App) renderSavesBatteryTab(c *gfx.Canvas, top int) {
 			meta += formatBytes(e.LocalSize)
 		}
 		c.DrawTextClipped(26, y+38, listW-18, meta, 10, false, colMuted)
-		if e.IsBrowserSave {
-			bw := a.fonts.MeasureWidth("BROWSER", 8.5, true) + 12
-			c.DrawPill(16+listW-bw-6, y+26, "BROWSER", colCardSel, colAccent, 8.5)
-		} else if e.CompatBadge != "" {
+		if e.CompatBadge != "" {
 			cbw := a.fonts.MeasureWidth(e.CompatBadge, 8.5, true) + 12
 			c.DrawPill(16+listW-cbw-6, y+26, e.CompatBadge, colDanger, colText, 8.5)
 		}
@@ -1062,11 +1074,7 @@ func (a *App) renderSavesBatteryTab(c *gfx.Canvas, top int) {
 	pw := c.DrawPill(px, y, syncer.ShortBadgeLabel(effBadge), sbg, sfg, 9.5)
 	px += pw + 6
 	if e.IsActive {
-		aw := c.DrawPill(px, y, "ACTIVE", colSuccess, colText, 9)
-		px += aw + 6
-	}
-	if e.IsBrowserSave {
-		c.DrawPill(px, y, "BROWSER", colCardSel, colAccent, 9)
+		c.DrawPill(px, y, "ACTIVE", colSuccess, colText, 9)
 	}
 	y += 28
 

@@ -569,7 +569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshRomFiles(romId: Int, onDone: (() -> Unit)? = null) {
+    fun refreshRomFiles(romId: Int, onDone: ((RomDetailDTO?) -> Unit)? = null) {
         viewModelScope.launch {
             _state.update { it.copy(busyMessage = "Refreshing ROM file list...") }
             runCatching {
@@ -582,10 +582,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         snackbarMessage = if (onDone == null) "Updated: $cnt file(s) on server" else null,
                     )
                 }
-                onDone?.invoke()
+                onDone?.invoke(refreshed)
             }.onFailure { err ->
                 _state.update { it.copy(busyMessage = null, snackbarMessage = "Showing cached list (offline/error: ${err.message})") }
-                onDone?.invoke()
+                onDone?.invoke(null)
             }
         }
     }

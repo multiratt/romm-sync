@@ -75,7 +75,7 @@ func (a *App) homeVisibleRows() int {
 }
 
 func (a *App) homeTotalRows() int {
-	// 0: Recent Play, 1: Search Games, 2..N+1: Platforms, N+2: Downloaded Games, N+3: Settings & Account
+	// 0: Recent Play, 1: Search Games, 2..N+1: Platforms, N+2: Downloaded Games, N+3: Settings
 	return 2 + len(a.home.platforms) + 2
 }
 
@@ -125,7 +125,7 @@ func (a *App) buildHomeTiles() []homeTile {
 	})
 	tiles = append(tiles, homeTile{
 		iconKey: "__settings",
-		title:   "Settings & Account",
+		title:   "Settings",
 		sub:     a.cfg.DeviceName,
 		badge:   "OPEN",
 		badgeOk: false,

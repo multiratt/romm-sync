@@ -685,7 +685,7 @@ func (a *App) renderSettings(c *gfx.Canvas) {
 		return
 	}
 
-	a.drawHeader("Settings & Account")
+	a.drawHeader("Settings")
 
 	// Account info banner
 	c.FillRoundRect(16, 54, c.W-32, 46, 8, colPanel)
