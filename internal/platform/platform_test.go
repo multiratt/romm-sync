@@ -114,3 +114,43 @@ func TestDetectOSReleaseAndSignatures(t *testing.T) {
 		t.Fatalf("unexpected default profile: %+v", def)
 	}
 }
+
+func TestCoreLocationsAndBuildbotTargets(t *testing.T) {
+	rk := DetectWith(Env{Getenv: mapEnv(map[string]string{"ROMM_PLATFORM": "rocknix"})})
+	if len(rk.CoreLocations) < 2 || !rk.CoreLocations[0].ReadOnlyOS || rk.CoreLocations[1].ReadOnlyOS {
+		t.Fatalf("expected ROCKNIX RO OS + writable core locations, got %+v", rk.CoreLocations)
+	}
+	if rk.WritableCoresDir() != "/storage/.config/retroarch/cores" {
+		t.Fatalf("unexpected ROCKNIX writable cores dir: %q", rk.WritableCoresDir())
+	}
+	if rk.BuildbotTarget() != "linux_aarch64" {
+		t.Fatalf("expected ROCKNIX linux_aarch64, got %q", rk.BuildbotTarget())
+	}
+
+	on := DetectWith(Env{Getenv: mapEnv(map[string]string{"ROMM_PLATFORM": "onion"})})
+	if on.BuildbotTarget() != "linux_armhf" || on.CoreArch != "arm" {
+		t.Fatalf("expected Onion arm/linux_armhf, got arch=%q target=%q", on.CoreArch, on.BuildbotTarget())
+	}
+
+	mu := DetectWith(Env{
+		Getenv: mapEnv(map[string]string{"ROMM_PLATFORM": "muos"}),
+		Stat:   mapStat("/mnt/sdcard/ROMS"),
+	})
+	if len(mu.CoreLocations) < 3 {
+		t.Fatalf("expected muOS dual-SD + RO OS core locations, got %+v", mu.CoreLocations)
+	}
+
+	// Verify DetectForApp cache returns consistent result and ResetDetectCache refreshes it.
+	ResetDetectCache()
+	t.Setenv("ROMM_PLATFORM", "knulli")
+	p1 := DetectForApp("/tmp/test-app-a")
+	if p1.ID != IDKnulli {
+		t.Fatalf("expected knulli, got %q", p1.ID)
+	}
+	t.Setenv("ROMM_PLATFORM", "arkos")
+	p2 := DetectForApp("/tmp/test-app-a")
+	if p2.ID != IDArkOS {
+		t.Fatalf("expected arkos for updated env key, got %q", p2.ID)
+	}
+	ResetDetectCache()
+}

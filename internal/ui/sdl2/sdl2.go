@@ -154,16 +154,16 @@ type Library struct {
 	fnIsGameController         func(index int32) int32
 	fnGameControllerOpen       func(index int32) uintptr
 	fnGameControllerClose      func(gc uintptr)
-	fnGameControllerName       func(gc uintptr) uintptr
-	fnGameControllerMapping    func(gc uintptr) uintptr
-	fnFree                     func(ptr uintptr)
+	fnGameControllerName       func(gc uintptr) *byte
+	fnGameControllerMapping    func(gc uintptr) *byte
+	fnFree                     func(ptr *byte)
 	fnGameControllerAddMapping func(mapping string) int32
 	fnJoystickOpen                func(index int32) uintptr
 	fnJoystickClose               func(joy uintptr)
 	fnJoystickGetDeviceInstanceID func(index int32) int32
 	fnJoystickInstanceID          func(joy uintptr) int32
 	fnGameControllerGetJoystick   func(gc uintptr) uintptr
-	fnJoystickName                func(joy uintptr) uintptr
+	fnJoystickName                func(joy uintptr) *byte
 	fnShowCursor                  func(toggle int32) int32
 	fnGetTicks                 func() uint32
 }
@@ -437,13 +437,13 @@ func (l *Library) CloseGameController(gc uintptr) {
 	}
 }
 
-func cString(ptr uintptr) string {
-	if ptr == 0 {
+func cString(ptr *byte) string {
+	if ptr == nil {
 		return ""
 	}
 	var buf []byte
-	for i := uintptr(0); i < 4096; i++ {
-		b := *(*byte)(unsafe.Pointer(ptr + i))
+	for i := 0; i < 4096; i++ {
+		b := *(*byte)(unsafe.Add(unsafe.Pointer(ptr), i))
 		if b == 0 {
 			break
 		}
@@ -464,7 +464,7 @@ func (l *Library) GameControllerMapping(gc uintptr) string {
 		return ""
 	}
 	ptr := l.fnGameControllerMapping(gc)
-	if ptr == 0 {
+	if ptr == nil {
 		return ""
 	}
 	s := cString(ptr)

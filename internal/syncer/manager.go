@@ -49,6 +49,9 @@ type Manager struct {
 }
 
 func NewManager(cfg *config.Config, client *romm.Client, st *store.Store) *Manager {
+	if cfg != nil {
+		rocknix.SetCoreBackupRoot(filepath.Join(cfg.AppDir(), "core_backups"))
+	}
 	return &Manager{
 		cfg:            cfg,
 		client:         client,
@@ -107,14 +110,29 @@ func (m *Manager) Paths() rocknix.Paths {
 	}
 }
 
+func (m *Manager) installedSnapshot() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]bool, len(m.installed))
+	for k, v := range m.installed {
+		out[k] = v
+	}
+	return out
+}
+
 func (m *Manager) InstalledCores() map[string]bool {
 	m.mu.Lock()
 	fn := m.host.InstalledCoresFunc
-	m.mu.Unlock()
 	if fn != nil {
+		m.mu.Unlock()
 		return fn()
 	}
-	return m.installed
+	out := make(map[string]bool, len(m.installed))
+	for k, v := range m.installed {
+		out[k] = v
+	}
+	m.mu.Unlock()
+	return out
 }
 
 func (m *Manager) ActiveCoreFor(platformDir, romFileName, localOverride string) string {
@@ -122,7 +140,7 @@ func (m *Manager) ActiveCoreFor(platformDir, romFileName, localOverride string) 
 }
 
 func (m *Manager) AvailableCores(platformDir string) []string {
-	return rocknix.AvailableCoresForPlatform(platformDir, m.esSystems, m.installed)
+	return rocknix.AvailableCoresForPlatform(platformDir, m.esSystems, m.installedSnapshot())
 }
 
 func (m *Manager) IsOnline() bool {
@@ -331,14 +349,51 @@ func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string
 	for _, p := range storePlats {
 		activeIDs = append(activeIDs, p.ID)
 	}
-	for i, p := range plats {
-		if onProgress != nil {
-			onProgress(fmt.Sprintf("Syncing catalog: %s (%d/%d)", p.EffectiveName(), i+1, len(plats)))
+	type platFetchResult struct {
+		idx  int
+		plat romm.Platform
+		roms []romm.Rom
+		err  error
+	}
+	results := make([]platFetchResult, len(plats))
+	workers := 4
+	if len(plats) < workers {
+		workers = len(plats)
+	}
+	if workers > 0 {
+		jobs := make(chan int, len(plats))
+		for i := range plats {
+			jobs <- i
 		}
-		roms, err := m.client.GetAllPlatformRoms(ctx, p.ID)
-		if err != nil {
-			return fmt.Errorf("fetch roms for %s: %w", p.EffectiveName(), err)
+		close(jobs)
+		var wg sync.WaitGroup
+		var progMu sync.Mutex
+		doneCnt := 0
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					p := plats[idx]
+					roms, rErr := m.client.GetAllPlatformRoms(ctx, p.ID)
+					results[idx] = platFetchResult{idx: idx, plat: p, roms: roms, err: rErr}
+					if onProgress != nil {
+						progMu.Lock()
+						doneCnt++
+						onProgress(fmt.Sprintf("Syncing catalog: %s (%d/%d)", p.EffectiveName(), doneCnt, len(plats)))
+						progMu.Unlock()
+					}
+				}
+			}()
 		}
+		wg.Wait()
+	}
+	for _, fr := range results {
+		p := fr.plat
+		if fr.err != nil {
+			return fmt.Errorf("fetch roms for %s: %w", p.EffectiveName(), fr.err)
+		}
+		roms := fr.roms
 		var sroms []store.Rom
 		for _, r := range roms {
 			var files []store.RomFileInfo
@@ -451,7 +506,7 @@ func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
 					RomID: rom.ID, StatePath: op.LocalPath,
 					StateFileName: fmt.Sprintf("%s.state", lr.RomStem), ScreenshotPath: thumb,
 					Emulator: "retroarch", Core: opCore,
-					CoreVersion: rocknix.ReadCoreVersion(rocknix.InstalledCoresDir, opCore),
+					CoreVersion: rocknix.ReadCoreVersion("", opCore),
 					DeviceID:    m.cfg.DeviceID,
 				})
 			}
@@ -478,7 +533,7 @@ func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
 		stateRes := SyncStatesForRom(ctx, m.client, m.store, *rom, *lr, core, StateSyncConfig{
 			DeviceID:        m.cfg.DeviceID,
 			DeviceName:      m.cfg.DeviceName,
-			CoreVersion:     rocknix.ReadCoreVersion(rocknix.InstalledCoresDir, core),
+			CoreVersion:     rocknix.ReadCoreVersion("", core),
 			BackupKeepCount: m.cfg.BackupKeepCount,
 			ForceNoBIOS:     forceNoBIOS,
 			SyncPolicy:      m.cfg.SyncPolicy,
@@ -617,7 +672,7 @@ func (m *Manager) AutoSwitchCoreForName(romID int, rawCore string) (oldCore, new
 		return "", "", false
 	}
 	cur := m.ActiveCoreFor(lr.PlatformDir, filepath.Base(lr.LocalPath), lr.CoreOverride)
-	resolved := rocknix.ResolveInstalledCore(rawCore, m.installed)
+	resolved := rocknix.ResolveInstalledCore(rawCore, m.installedSnapshot())
 	if resolved == "" || strings.EqualFold(resolved, cur) {
 		return cur, cur, false
 	}
@@ -982,12 +1037,13 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 	triedCores := map[string]bool{strings.ToLower(curCore): true}
 	var fallbackCores []string
 	if curLoadPath != "" && req.CoreOverride == "" {
+		inst := m.installedSnapshot()
 		for _, cand := range m.AvailableCores(lr.PlatformDir) {
 			lc := strings.ToLower(strings.TrimSpace(cand))
 			if lc == "" || triedCores[lc] {
 				continue
 			}
-			if len(m.installed) > 0 && !m.installed[cand] {
+			if len(inst) > 0 && !inst[cand] {
 				continue
 			}
 			fallbackCores = append(fallbackCores, cand)

@@ -2,6 +2,7 @@ package rocknix
 
 import (
 	"bufio"
+	"encoding/json"
 	"encoding/xml"
 	"os"
 	"os/exec"
@@ -14,6 +15,55 @@ import (
 	"romm-sync/internal/emu"
 	"romm-sync/internal/platform"
 )
+
+var (
+	coreBackupRootMu sync.RWMutex
+	coreBackupRoot   string
+)
+
+// SetCoreBackupRoot configures the directory where per-core backup manifests
+// (including prefer_user_override flags) are stored.
+func SetCoreBackupRoot(dir string) {
+	coreBackupRootMu.Lock()
+	coreBackupRoot = strings.TrimSpace(dir)
+	coreBackupRootMu.Unlock()
+}
+
+// GetCoreBackupRoot returns the configured core backup root directory.
+func GetCoreBackupRoot() string {
+	coreBackupRootMu.RLock()
+	defer coreBackupRootMu.RUnlock()
+	return coreBackupRoot
+}
+
+func resolveUserOverrideCorePath(core string) string {
+	root := GetCoreBackupRoot()
+	if root == "" {
+		return ""
+	}
+	canon := emu.CanonicalCoreName(core)
+	if canon == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(root, canon, "manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var m struct {
+		InstalledPath      string `json:"installed_path"`
+		PreferUserOverride bool   `json:"prefer_user_override"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return ""
+	}
+	if !m.PreferUserOverride || m.InstalledPath == "" {
+		return ""
+	}
+	if fi, err := os.Stat(m.InstalledPath); err == nil && !fi.IsDir() {
+		return m.InstalledPath
+	}
+	return ""
+}
 
 // DefaultH700Cores provides sensible RetroArch libretro defaults for ROCKNIX H700 handhelds.
 var DefaultH700Cores = emu.DefaultCores
@@ -119,9 +169,13 @@ func ParseSystemCfg(path string) map[string]string {
 	return out
 }
 
-// ResolveCoreSoPath prefers OS-bundled cores (e.g. /tmp/cores built with Mali/GLES)
-// and falls back to user-downloaded cores under /storage/.config/retroarch/cores.
+// ResolveCoreSoPath prefers an explicit user-confirmed Reinstall override when present,
+// otherwise prefers OS-bundled cores (e.g. /tmp/cores built with Mali/GLES or /usr/lib/libretro)
+// and falls back to user-downloaded cores.
 func ResolveCoreSoPath(core string) string {
+	if ov := resolveUserOverrideCorePath(core); ov != "" {
+		return ov
+	}
 	for _, d := range platform.Detect().CoresDirs {
 		p := filepath.Join(d, core+"_libretro.so")
 		if _, err := os.Stat(p); err == nil {
@@ -173,7 +227,8 @@ type CoreFirmwareSpec = emu.CoreFirmwareSpec
 type CoreInfo = emu.CoreInfo
 
 // ReadCoreInfo parses <coresDir>/<core>_libretro.info for version and firmware specs.
-// When coresDir is empty, checks InstalledCoresDir first then falls back to UserCoresDir.
+// When coresDir is empty, checks any active user-override info file first, then every
+// detected OS core location (respecting InfoDir if specified).
 func ReadCoreInfo(coresDir, core string) CoreInfo {
 	info := CoreInfo{Name: core}
 	if core == "" {
@@ -181,15 +236,41 @@ func ReadCoreInfo(coresDir, core string) CoreInfo {
 	}
 	var data []byte
 	var err error
+	infoFile := core + "_libretro.info"
 	if coresDir != "" {
-		data, err = os.ReadFile(filepath.Join(coresDir, core+"_libretro.info"))
+		data, err = os.ReadFile(filepath.Join(coresDir, infoFile))
 	} else {
-		data, err = os.ReadFile(filepath.Join(InstalledCoresDir, core+"_libretro.info"))
-		if err != nil {
-			data, err = os.ReadFile(filepath.Join(UserCoresDir, core+"_libretro.info"))
+		if ov := resolveUserOverrideCorePath(core); ov != "" {
+			if b, rErr := os.ReadFile(filepath.Join(filepath.Dir(ov), infoFile)); rErr == nil {
+				data = b
+			}
+		}
+		if len(data) == 0 {
+			for _, loc := range platform.Detect().CoreLocations {
+				dir := loc.InfoDir
+				if dir == "" {
+					dir = loc.Dir
+				}
+				if dir == "" {
+					continue
+				}
+				if b, rErr := os.ReadFile(filepath.Join(dir, infoFile)); rErr == nil {
+					data = b
+					break
+				}
+			}
+		}
+		if len(data) == 0 {
+			data, err = os.ReadFile(filepath.Join(InstalledCoresDir, infoFile))
+			if err != nil {
+				data, err = os.ReadFile(filepath.Join(UserCoresDir, infoFile))
+			}
 		}
 	}
-	if err != nil {
+	if len(data) == 0 && err != nil {
+		return info
+	}
+	if len(data) == 0 {
 		return info
 	}
 	kv := map[string]string{}

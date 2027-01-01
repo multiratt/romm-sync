@@ -18,19 +18,23 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"romm-sync/internal/version"
 )
 
 const (
-	DefaultTimeout   = 30 * time.Second
-	DownloadTimeout  = 30 * time.Minute
-	ProbeTimeout     = 8 * time.Second
-	DefaultUserAgent = "RomM-Sync/0.2.4"
+	DefaultTimeout  = 30 * time.Second
+	DownloadTimeout = 30 * time.Minute
+	ProbeTimeout    = 8 * time.Second
 )
+
+var DefaultUserAgent = "RomM-Sync/" + version.AppVersion
 
 type Client struct {
 	baseURL        string
 	httpClient     *http.Client
 	downloadClient *http.Client
+	probeClient    *http.Client
 	authMu         sync.RWMutex
 	authHeader     string
 	refreshMu      sync.Mutex
@@ -138,6 +142,10 @@ func NewClient(baseURL string, insecureSkipVerify bool) *Client {
 		downloadClient: &http.Client{
 			Timeout:   DownloadTimeout,
 			Transport: dlTr,
+		},
+		probeClient: &http.Client{
+			Timeout:   ProbeTimeout,
+			Transport: tr,
 		},
 		insecureTLS: insecureSkipVerify,
 	}
@@ -382,11 +390,7 @@ func (c *Client) Heartbeat(ctx context.Context) (string, error) {
 			return "", err
 		}
 		req.Header.Set("User-Agent", DefaultUserAgent)
-		probeClient := &http.Client{
-			Timeout:   ProbeTimeout,
-			Transport: c.httpClient.Transport,
-		}
-		resp, err := probeClient.Do(req)
+		resp, err := c.probeClient.Do(req)
 		if err != nil {
 			return "", err
 		}

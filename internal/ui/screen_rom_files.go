@@ -246,6 +246,7 @@ func (a *App) openDownloadFilePicker(r store.Rom, platDir string, localFiles []d
 		})
 	}
 
+	a.mu.Lock()
 	a.romFileModal = &romFileModalState{
 		mode:        romFileModeDownload,
 		rom:         r,
@@ -253,7 +254,8 @@ func (a *App) openDownloadFilePicker(r store.Rom, platDir string, localFiles []d
 		choices:     choices,
 		offlineNote: offlineNote,
 	}
-	a.markDirty()
+	a.dirty = true
+	a.mu.Unlock()
 }
 
 func (a *App) beginDownloadWithReplacePrompt(r store.Rom, platDir string, opts downloader.RomDownloadOptions, localFiles []downloader.LocalRomFileInfo) {

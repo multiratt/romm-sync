@@ -153,7 +153,14 @@ type RomFilter struct {
 	Offset         int
 }
 
+// Open opens the SQLite store with exFAT-safe DELETE+FULL journaling (Linux handhelds).
 func Open(dbPath string) (*Store, error) {
+	return OpenWithOptions(dbPath, false)
+}
+
+// OpenWithOptions opens the SQLite store; enable useWAL only on internal ext4/f2fs
+// storage (e.g. Android app-private dir), never on exFAT SD cards.
+func OpenWithOptions(dbPath string, useWAL bool) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir db dir: %w", err)
 	}
@@ -165,12 +172,26 @@ func Open(dbPath string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	// CRITICAL: Never use WAL mode on ROCKNIX exFAT TF2 SD cards.
-	pragmas := []string{
-		"PRAGMA journal_mode=DELETE;",
-		"PRAGMA synchronous=FULL;",
-		"PRAGMA busy_timeout=5000;",
-		"PRAGMA foreign_keys=ON;",
+	var pragmas []string
+	if useWAL {
+		pragmas = []string{
+			"PRAGMA journal_mode=WAL;",
+			"PRAGMA synchronous=NORMAL;",
+			"PRAGMA busy_timeout=5000;",
+			"PRAGMA foreign_keys=ON;",
+			"PRAGMA temp_store=MEMORY;",
+			"PRAGMA cache_size=-8000;",
+		}
+	} else {
+		// CRITICAL: Never use WAL mode on ROCKNIX/handheld exFAT TF2 SD cards.
+		pragmas = []string{
+			"PRAGMA journal_mode=DELETE;",
+			"PRAGMA synchronous=FULL;",
+			"PRAGMA busy_timeout=5000;",
+			"PRAGMA foreign_keys=ON;",
+			"PRAGMA temp_store=MEMORY;",
+			"PRAGMA cache_size=-8000;",
+		}
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -278,6 +299,7 @@ CREATE TABLE IF NOT EXISTS pending_ops (
 	last_error TEXT NOT NULL DEFAULT '',
 	UNIQUE(kind, rom_id, slot_key)
 );
+CREATE INDEX IF NOT EXISTS idx_pending_ops_rom ON pending_ops(rom_id);
 
 CREATE TABLE IF NOT EXISTS sync_history (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -289,6 +311,7 @@ CREATE TABLE IF NOT EXISTS sync_history (
 	detail TEXT NOT NULL DEFAULT '',
 	ok INTEGER NOT NULL DEFAULT 1
 );
+CREATE INDEX IF NOT EXISTS idx_sync_history_rom_kind ON sync_history(rom_id, kind, id DESC);
 
 CREATE TABLE IF NOT EXISTS recent_cache (
 	rom_id INTEGER PRIMARY KEY,

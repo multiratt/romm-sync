@@ -327,6 +327,52 @@ data class RequiredCoreDTO(
     @SerialName("in_retroarch") val inRetroArch: Boolean = false,
     val status: String = "",
     @SerialName("local_path") val localPath: String = "",
+    val detected: Boolean = false,
+    @SerialName("detected_paths") val detectedPaths: List<String> = emptyList(),
+    @SerialName("active_path") val activePath: String = "",
+    @SerialName("has_os_bundled") val hasOsBundled: Boolean = false,
+    @SerialName("has_backup") val hasBackup: Boolean = false,
+    @SerialName("backup_original_path") val backupOriginalPath: String = "",
+    @SerialName("backup_created_at") val backupCreatedAt: String = "",
+)
+
+@Serializable
+data class CoreLocationMatchDTO(
+    val path: String = "",
+    @SerialName("info_path") val infoPath: String = "",
+    val label: String = "",
+    @SerialName("read_only_os") val readOnlyOs: Boolean = false,
+    val writable: Boolean = false,
+    val version: String = "",
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+    @SerialName("mod_time") val modTime: String = "",
+    @SerialName("is_active") val isActive: Boolean = false,
+)
+
+@Serializable
+data class CoreBackupManifestDTO(
+    val core: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("original_path") val originalPath: String = "",
+    @SerialName("original_label") val originalLabel: String = "",
+    @SerialName("original_read_only_os") val originalReadOnlyOs: Boolean = false,
+    @SerialName("original_version") val originalVersion: String = "",
+    @SerialName("installed_path") val installedPath: String = "",
+    @SerialName("prefer_user_override") val preferUserOverride: Boolean = false,
+)
+
+@Serializable
+data class CoreInspectionDTO(
+    @SerialName("core_name") val coreName: String = "",
+    @SerialName("so_file_name") val soFileName: String = "",
+    val detected: Boolean = false,
+    @SerialName("has_os_bundled") val hasOsBundled: Boolean = false,
+    @SerialName("has_user_installed") val hasUserInstalled: Boolean = false,
+    @SerialName("active_path") val activePath: String = "",
+    @SerialName("active_label") val activeLabel: String = "",
+    @SerialName("target_install_dir") val targetInstallDir: String = "",
+    val matches: List<CoreLocationMatchDTO> = emptyList(),
+    val backup: CoreBackupManifestDTO? = null,
 )
 
 @Serializable
@@ -389,6 +435,13 @@ data class EmulatorReadinessDTO(
     val downloaded: Boolean = false,
     @SerialName("in_retroarch") val inRetroArch: Boolean = false,
     @SerialName("downloaded_path") val downloadedPath: String = "",
+    val detected: Boolean = false,
+    @SerialName("detected_paths") val detectedPaths: List<String> = emptyList(),
+    @SerialName("active_path") val activePath: String = "",
+    @SerialName("has_os_bundled") val hasOsBundled: Boolean = false,
+    @SerialName("has_backup") val hasBackup: Boolean = false,
+    @SerialName("backup_original_path") val backupOriginalPath: String = "",
+    @SerialName("backup_created_at") val backupCreatedAt: String = "",
     @SerialName("core_status") val coreStatus: String = "",
     @SerialName("supports_hle") val supportsHle: Boolean = false,
     @SerialName("bios_required") val biosRequired: Boolean = false,

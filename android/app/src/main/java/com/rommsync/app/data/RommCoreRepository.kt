@@ -2,6 +2,8 @@ package com.rommsync.app.data
 
 import android.content.Context
 import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -9,7 +11,15 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
+import java.io.File
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import com.rommsync.app.platform.DeviceInfoHelper
 import com.rommsync.app.platform.StoragePermissionHelper
 import rommcore.Engine
@@ -30,6 +40,15 @@ object RommCoreRepository {
 
     @Volatile
     private var imageLoader: ImageLoader? = null
+
+    @Volatile
+    private var imageLoaderInsecure: Boolean = false
+
+    fun invalidateImageLoader() {
+        synchronized(this) {
+            imageLoader = null
+        }
+    }
 
     fun syncTimeZone() {
         runCatching {
@@ -56,10 +75,15 @@ object RommCoreRepository {
     }
 
     fun getImageLoader(context: Context): ImageLoader {
-        imageLoader?.let { return it }
+        val wantInsecure = runCatching { engine?.isInsecureSkipVerify == true }.getOrDefault(false)
+        imageLoader?.let {
+            if (imageLoaderInsecure == wantInsecure) return it
+        }
         synchronized(this) {
-            imageLoader?.let { return it }
-            val http = OkHttpClient.Builder()
+            imageLoader?.let {
+                if (imageLoaderInsecure == wantInsecure) return it
+            }
+            val builder = OkHttpClient.Builder()
                 .addInterceptor { chain ->
                     val req = chain.request()
                     val auth = engine?.authHeader.orEmpty()
@@ -70,12 +94,38 @@ object RommCoreRepository {
                     }
                     chain.proceed(next)
                 }
-                .build()
+            if (wantInsecure) {
+                runCatching {
+                    val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+                        override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+                    })
+                    val sslContext = SSLContext.getInstance("TLS").apply {
+                        init(null, trustAll, SecureRandom())
+                    }
+                    builder.sslSocketFactory(sslContext.socketFactory, trustAll[0] as X509TrustManager)
+                    builder.hostnameVerifier { _, _ -> true }
+                }
+            }
             val loader = ImageLoader.Builder(context.applicationContext)
-                .okHttpClient(http)
-                .crossfade(true)
+                .okHttpClient(builder.build())
+                .memoryCache {
+                    MemoryCache.Builder(context.applicationContext)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(File(context.applicationContext.cacheDir, "coil_covers"))
+                        .maxSizeBytes(64L * 1024L * 1024L)
+                        .build()
+                }
+                .crossfade(150)
+                .allowHardware(true)
                 .build()
             imageLoader = loader
+            imageLoaderInsecure = wantInsecure
             return loader
         }
     }
@@ -93,19 +143,23 @@ object RommCoreRepository {
 
     suspend fun loginPassword(url: String, user: String, pass: String, insecure: Boolean): ConfigDTO =
         withContext(Dispatchers.IO) {
+            invalidateImageLoader()
             json.decodeFromString(eng().loginPassword(url, user, pass, insecure))
         }
 
     suspend fun loginToken(url: String, token: String, insecure: Boolean): ConfigDTO =
         withContext(Dispatchers.IO) {
+            invalidateImageLoader()
             json.decodeFromString(eng().loginToken(url, token, insecure))
         }
 
     suspend fun applyQrSetup(payload: String): ConfigDTO = withContext(Dispatchers.IO) {
+        invalidateImageLoader()
         json.decodeFromString(eng().applyQRSetup(payload))
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {
+        invalidateImageLoader()
         eng().logout()
     }
 
@@ -173,6 +227,10 @@ object RommCoreRepository {
 
     suspend fun listRecentGames(limit: Int = 30): List<RecentGameDTO> = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().listRecentGamesJSON(limit.toLong()))
+    }
+
+    suspend fun listRecentGamesCached(limit: Int = 30): List<RecentGameDTO> = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().listRecentGamesCachedJSON(limit.toLong()))
     }
 
     suspend fun downloadRom(
@@ -336,18 +394,58 @@ object RommCoreRepository {
             eng().prepareRetroArchManageConfig(retroarchPkg)
         }
 
+    suspend fun inspectCore(coreName: String): CoreInspectionDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().inspectCoreJSON(coreName))
+    }
+
+    suspend fun installAndroidCoreWithBackup(coreName: String): CoreInspectionDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().installAndroidCoreWithBackupJSON(coreName))
+    }
+
+    suspend fun rollbackAndroidCore(coreName: String): CoreInspectionDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().rollbackAndroidCoreJSON(coreName))
+    }
+
     suspend fun downloadAndroidCore(coreName: String): String = withContext(Dispatchers.IO) {
         eng().downloadAndroidCore(coreName)
     }
 
-    suspend fun downloadAllAndroidCores(onProgress: (String) -> Unit): CoreDownloadSummaryDTO =
+    suspend fun downloadAllAndroidCores(
+        reinstallExisting: Boolean = false,
+        onProgress: (String) -> Unit,
+    ): CoreDownloadSummaryDTO =
         withContext(Dispatchers.IO) {
-            json.decodeFromString(eng().downloadAllAndroidCores(object : ProgressListener {
-                override fun onProgress(stage: String?, current: Long, total: Long, message: String?) {
-                    if (!message.isNullOrBlank()) onProgress(message)
-                }
-            }))
+            json.decodeFromString(
+                eng().downloadAllAndroidCoresWithOpts(
+                    reinstallExisting,
+                    object : ProgressListener {
+                        override fun onProgress(stage: String?, current: Long, total: Long, message: String?) {
+                            if (!message.isNullOrBlank()) onProgress(message)
+                        }
+                    },
+                )
+            )
         }
+
+    data class SettingsBundle(
+        val overview: BIOSOverviewDTO,
+        val biosEntries: List<Pair<BIOSEntryDTO, String>>,
+        val requiredCores: List<RequiredCoreDTO>,
+    )
+
+    suspend fun buildSettingsBundle(): SettingsBundle = withContext(Dispatchers.IO) {
+        val raw = eng().buildSettingsBundleJSON()
+        val obj = json.parseToJsonElement(raw).jsonObject
+        val overview = obj["overview"]?.let { json.decodeFromString<BIOSOverviewDTO>(it.toString()) } ?: BIOSOverviewDTO()
+        val biosEntries = obj["bios_entries"]?.jsonArray?.map { elem ->
+            val o = elem.jsonObject
+            json.decodeFromString<BIOSEntryDTO>(o.toString()) to o.toString()
+        } ?: emptyList()
+        val requiredCores = obj["required_cores"]?.let {
+            json.decodeFromString<List<RequiredCoreDTO>>(it.toString())
+        } ?: emptyList()
+        SettingsBundle(overview = overview, biosEntries = biosEntries, requiredCores = requiredCores)
+    }
 
     suspend fun smartSyncAllBios(mode: String, onProgress: (String) -> Unit): BIOSSyncAllDTO =
         withContext(Dispatchers.IO) {

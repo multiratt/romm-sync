@@ -4,6 +4,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,8 +12,86 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+type cachedHashEntry struct {
+	size        int64
+	modTimeNano int64
+	md5         string
+	crc32       string
+}
+
+var (
+	hashCacheMu sync.RWMutex
+	hashCache   = map[string]cachedHashEntry{}
+)
+
+const maxHashCacheEntries = 2048
+
+// ResetHashCache clears the in-memory file hash stat cache.
+func ResetHashCache() {
+	hashCacheMu.Lock()
+	hashCache = map[string]cachedHashEntry{}
+	hashCacheMu.Unlock()
+}
+
+func hashCacheLookup(cleanPath string, fi os.FileInfo) (cachedHashEntry, bool) {
+	hashCacheMu.RLock()
+	entry, ok := hashCache[cleanPath]
+	hashCacheMu.RUnlock()
+	if !ok || entry.size != fi.Size() || entry.modTimeNano != fi.ModTime().UnixNano() {
+		return cachedHashEntry{}, false
+	}
+	return entry, true
+}
+
+func hashCacheStore(cleanPath string, fi os.FileInfo, md5Hex, crcHex string) {
+	hashCacheMu.Lock()
+	if len(hashCache) >= maxHashCacheEntries {
+		hashCache = map[string]cachedHashEntry{}
+	}
+	cur := hashCache[cleanPath]
+	if cur.size != fi.Size() || cur.modTimeNano != fi.ModTime().UnixNano() {
+		cur = cachedHashEntry{size: fi.Size(), modTimeNano: fi.ModTime().UnixNano()}
+	}
+	if md5Hex != "" {
+		cur.md5 = md5Hex
+	}
+	if crcHex != "" {
+		cur.crc32 = crcHex
+	}
+	hashCache[cleanPath] = cur
+	hashCacheMu.Unlock()
+}
+
+// HashFileMD5AndCRC32 computes both MD5 (lowercase hex) and CRC32 (uppercase hex)
+// in a single file read pass, reusing the mtime+size stat cache when possible.
+func HashFileMD5AndCRC32(path string) (string, string, error) {
+	clean := filepath.Clean(path)
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return "", "", err
+	}
+	if entry, ok := hashCacheLookup(clean, fi); ok && entry.md5 != "" && entry.crc32 != "" {
+		return entry.md5, entry.crc32, nil
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	mh := md5.New()
+	ch := crc32.NewIEEE()
+	if _, err := io.Copy(io.MultiWriter(mh, ch), f); err != nil {
+		return "", "", err
+	}
+	md5Hex := hex.EncodeToString(mh.Sum(nil))
+	crcHex := strings.ToUpper(hex.EncodeToString(ch.Sum(nil)))
+	hashCacheStore(clean, fi, md5Hex, crcHex)
+	return md5Hex, crcHex, nil
+}
 
 var SaveExtensions = []string{
 	".srm", ".sav", ".dsv", ".mcr", ".mcd", ".brm",
@@ -46,7 +125,15 @@ type LocalState struct {
 }
 
 func MD5File(path string) (string, error) {
-	f, err := os.Open(path)
+	clean := filepath.Clean(path)
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return "", err
+	}
+	if entry, ok := hashCacheLookup(clean, fi); ok && entry.md5 != "" {
+		return entry.md5, nil
+	}
+	f, err := os.Open(clean)
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +142,9 @@ func MD5File(path string) (string, error) {
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	sum := hex.EncodeToString(h.Sum(nil))
+	hashCacheStore(clean, fi, sum, "")
+	return sum, nil
 }
 
 func IsSaveFileForStem(fileName, romStem string) bool {

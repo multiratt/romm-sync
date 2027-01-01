@@ -275,15 +275,22 @@ type FinishSessionDTO struct {
 }
 
 type RequiredCoreDTO struct {
-	CoreName     string   `json:"core_name"`
-	DisplayName  string   `json:"display_name"`
-	SoFileName   string   `json:"so_file_name"`
-	Platforms    []string `json:"platforms"`
-	LocalVersion string   `json:"local_version,omitempty"`
-	Downloaded   bool     `json:"downloaded"`
-	InRetroArch  bool     `json:"in_retroarch"`
-	Status       string   `json:"status,omitempty"`
-	LocalPath    string   `json:"local_path,omitempty"`
+	CoreName           string   `json:"core_name"`
+	DisplayName        string   `json:"display_name"`
+	SoFileName         string   `json:"so_file_name"`
+	Platforms          []string `json:"platforms"`
+	LocalVersion       string   `json:"local_version,omitempty"`
+	Downloaded         bool     `json:"downloaded"`
+	InRetroArch        bool     `json:"in_retroarch"`
+	Status             string   `json:"status,omitempty"`
+	LocalPath          string   `json:"local_path,omitempty"`
+	Detected           bool     `json:"detected"`
+	DetectedPaths      []string `json:"detected_paths,omitempty"`
+	ActivePath         string   `json:"active_path,omitempty"`
+	HasOSBundled       bool     `json:"has_os_bundled"`
+	HasBackup          bool     `json:"has_backup"`
+	BackupOriginalPath string   `json:"backup_original_path,omitempty"`
+	BackupCreatedAt    string   `json:"backup_created_at,omitempty"`
 }
 
 type CoreDownloadSummaryDTO struct {

@@ -1,9 +1,25 @@
 package gfx
 
 import (
+	"image"
 	"image/color"
+	"image/draw"
+	"strconv"
 	"strings"
+	"sync"
 )
+
+var (
+	iconCacheMu sync.RWMutex
+	iconCache   = map[string]*image.RGBA{}
+)
+
+// ResetConsoleIconCache clears cached rendered console icon bitmaps.
+func ResetConsoleIconCache() {
+	iconCacheMu.Lock()
+	iconCache = map[string]*image.RGBA{}
+	iconCacheMu.Unlock()
+}
 
 func normalizeConsoleKey(slug string) string {
 	s := strings.ToLower(strings.TrimSpace(slug))
@@ -249,13 +265,44 @@ func drawDPad(c *Canvas, cx, cy, arm int, col color.RGBA) {
 	c.FillRect(cx-t/2, cy-arm, t, arm*2, col)
 }
 
-// DrawConsoleIcon draws a crisp, pure-Go retro console silhouette inside (x, y, size, size).
+// DrawConsoleIcon draws a crisp, pure-Go retro console silhouette inside (x, y, size, size),
+// caching the rasterized icon bitmap by (slug, size) for fast redraws on handheld CPUs.
 func DrawConsoleIcon(c *Canvas, slug string, x, y, size int) {
 	if c == nil || size < 12 {
 		return
 	}
-	px := func(n int) int { return scalePx(size, n, 48) }
 	key := normalizeConsoleKey(slug)
+	cacheable := key != "generic" || c.Fonts == nil
+	if cacheable {
+		cacheKey := key + "|" + strconv.Itoa(size)
+		iconCacheMu.RLock()
+		cached, ok := iconCache[cacheKey]
+		iconCacheMu.RUnlock()
+		if ok {
+			draw.Draw(c.Img, image.Rect(x, y, x+size, y+size), cached, image.Point{}, draw.Over)
+			return
+		}
+		tmp := &Canvas{
+			Img:   image.NewRGBA(image.Rect(0, 0, size, size)),
+			W:     size,
+			H:     size,
+			Fonts: c.Fonts,
+		}
+		drawConsoleIconUncached(tmp, slug, key, 0, 0, size)
+		iconCacheMu.Lock()
+		if len(iconCache) > 256 {
+			iconCache = map[string]*image.RGBA{}
+		}
+		iconCache[cacheKey] = tmp.Img
+		iconCacheMu.Unlock()
+		draw.Draw(c.Img, image.Rect(x, y, x+size, y+size), tmp.Img, image.Point{}, draw.Over)
+		return
+	}
+	drawConsoleIconUncached(c, slug, key, x, y, size)
+}
+
+func drawConsoleIconUncached(c *Canvas, slug, key string, x, y, size int) {
+	px := func(n int) int { return scalePx(size, n, 48) }
 
 	switch key {
 	case "__recent":

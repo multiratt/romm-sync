@@ -5,6 +5,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"romm-sync/internal/romm"
@@ -261,8 +262,37 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		m.FlushPendingPlaySessions(ctx)
 
 		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		var (
+			wg          sync.WaitGroup
+			devs        []romm.DeviceSchema
+			devsErr     error
+			sessions    []romm.PlaySessionSchema
+			sessionsErr error
+			saves       []romm.SaveSchema
+			states      []romm.StateSchema
+		)
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			devs, devsErr = m.client.ListDevices(pctx)
+		}()
+		go func() {
+			defer wg.Done()
+			sessions, sessionsErr = m.client.GetPlaySessions(pctx, 200)
+		}()
+		go func() {
+			defer wg.Done()
+			saves, _ = m.client.ListAllSaves(pctx)
+		}()
+		go func() {
+			defer wg.Done()
+			states, _ = m.client.ListAllStates(pctx)
+		}()
+		wg.Wait()
+		cancel()
+
 		deviceNames := map[string]string{}
-		if devs, err := m.client.ListDevices(pctx); err == nil {
+		if devsErr == nil {
 			for _, d := range devs {
 				id := d.EffectiveID()
 				if id != "" && d.Name != "" {
@@ -270,7 +300,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 				}
 			}
 		} else {
-			log.Printf("BuildRecentGames: ListDevices failed: %v", err)
+			log.Printf("BuildRecentGames: ListDevices failed: %v", devsErr)
 		}
 		labelDevice := func(devID string, labels []string, isBrowser bool) string {
 			if devID != "" && devID == m.cfg.DeviceID {
@@ -327,7 +357,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 			}
 		}
 
-		if sessions, err := m.client.GetPlaySessions(pctx, 200); err == nil {
+		if sessionsErr == nil {
 			for _, ps := range sessions {
 				if ps.RomID == nil || *ps.RomID <= 0 {
 					continue
@@ -355,23 +385,18 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 				recordServer(*ps.RomID, ts, devID, nil, false, slot, false, false, true)
 			}
 		} else {
-			log.Printf("BuildRecentGames: GetPlaySessions failed: %v", err)
+			log.Printf("BuildRecentGames: GetPlaySessions failed: %v", sessionsErr)
 		}
-		if saves, err := m.client.ListAllSaves(pctx); err == nil {
-			for _, sv := range saves {
-				devID := ""
-				if sv.OriginDeviceID != nil {
-					devID = *sv.OriginDeviceID
-				}
-				recordServer(sv.RomID, sv.UpdatedAt, devID, sv.Labels, sv.SlotName() == "", sv.SlotName(), true, false, false)
+		for _, sv := range saves {
+			devID := ""
+			if sv.OriginDeviceID != nil {
+				devID = *sv.OriginDeviceID
 			}
+			recordServer(sv.RomID, sv.UpdatedAt, devID, sv.Labels, sv.SlotName() == "", sv.SlotName(), true, false, false)
 		}
-		if states, err := m.client.ListAllStates(pctx); err == nil {
-			for _, st := range states {
-				recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, false, "", false, true, false)
-			}
+		for _, st := range states {
+			recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, false, "", false, true, false)
 		}
-		cancel()
 
 		for _, sc := range serverMap {
 			cacheList = append(cacheList, store.RecentCacheEntry{

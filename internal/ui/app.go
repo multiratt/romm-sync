@@ -770,13 +770,15 @@ func (a *App) cachedImage(path string) image.Image {
 	if err != nil {
 		return nil
 	}
+	// Pre-scale oversized cover/thumbnail images once so per-frame BlitImageFit uses fast memcpy.
+	scaled := gfx.ScaleImageFit(loaded, 240, 240)
 	a.mu.Lock()
-	if len(a.imgCache) > 80 {
+	if len(a.imgCache) >= 64 {
 		a.imgCache = map[string]image.Image{}
 	}
-	a.imgCache[key] = loaded
+	a.imgCache[key] = scaled
 	a.mu.Unlock()
-	return loaded
+	return scaled
 }
 
 // ensureCoverAsync fetches missing ROM cover art into cache/covers/ in the
@@ -897,6 +899,13 @@ func (a *App) getLocalCoverPath(romID int, fallback string) string {
 func (a *App) patchRomCoverInMemory(romID int, path string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	delete(a.imgCache, path)
+	prefix := path + "|"
+	for k := range a.imgCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.imgCache, k)
+		}
+	}
 	if a.games != nil {
 		for i := range a.games.roms {
 			if a.games.roms[i].ID == romID {
@@ -991,7 +1000,10 @@ func (a *App) handleAction(act Action) {
 		a.handleDeleteRomModal(act)
 		return
 	}
-	if a.romFileModal != nil {
+	a.mu.Lock()
+	rfm := a.romFileModal
+	a.mu.Unlock()
+	if rfm != nil {
 		a.handleRomFileModal(act)
 		return
 	}
@@ -1286,7 +1298,10 @@ func (a *App) render() {
 	if a.deleteModal != nil {
 		a.renderDeleteRomModal(c)
 	}
-	if a.romFileModal != nil {
+	a.mu.Lock()
+	rfm := a.romFileModal
+	a.mu.Unlock()
+	if rfm != nil {
 		a.renderRomFileModal(c)
 	}
 	if a.compatModal != nil {

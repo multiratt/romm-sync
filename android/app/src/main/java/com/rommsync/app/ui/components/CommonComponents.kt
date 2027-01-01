@@ -431,12 +431,17 @@ fun CoverImage(
             )
         }
     } else {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        val imageRequest = remember(context, data) {
+            ImageRequest.Builder(context)
                 .data(data)
-                .crossfade(true)
-                .build(),
-            imageLoader = remember { RommCoreRepository.getImageLoader(context) },
+                .crossfade(150)
+                .allowHardware(true)
+                .build()
+        }
+        val imageLoader = remember(context) { RommCoreRepository.getImageLoader(context) }
+        AsyncImage(
+            model = imageRequest,
+            imageLoader = imageLoader,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier.background(RommColors.Background),

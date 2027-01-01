@@ -3,14 +3,16 @@ package platform
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 )
 
 const (
-	IDROCKNIX  = "rocknix"
-	IDKnulli   = "knulli"
-	IDBatocera = "batocera"
-	IDArkOS    = "arkos"
+	IDROCKNIX       = "rocknix"
+	IDKnulli        = "knulli"
+	IDBatocera      = "batocera"
+	IDArkOS         = "arkos"
 	IDMuOS          = "muos"
 	IDNextUI        = "nextui"
 	IDOnion         = "onion"
@@ -20,6 +22,15 @@ const (
 	IDKoriki        = "koriki"
 	IDAnbernicStock = "anbernic"
 )
+
+// CoreLocationSpec describes a directory where libretro cores may reside for a CFW/OS.
+type CoreLocationSpec struct {
+	Dir        string `json:"dir"`
+	Label      string `json:"label"`
+	ReadOnlyOS bool   `json:"read_only_os"`
+	InfoDir    string `json:"info_dir,omitempty"`
+	Arch       string `json:"arch,omitempty"` // "" (host runtime.GOARCH) | "arm64" | "arm"
+}
 
 // Profile describes host CFW paths, launcher behavior, and updater asset matching.
 type Profile struct {
@@ -34,6 +45,8 @@ type Profile struct {
 	RetroArch32Bin  string
 	RetroArchCfg    string
 	CoresDirs       []string
+	CoreLocations   []CoreLocationSpec
+	CoreArch        string // "arm64" | "arm"
 	ESSystemsPaths  []string
 	JoypadDirs      []string
 	ControllerDB    string
@@ -41,12 +54,45 @@ type Profile struct {
 	GamelistSupport bool
 }
 
+// WritableCoresDir returns the primary writable user/SD core directory for this profile.
+func (p Profile) WritableCoresDir() string {
+	for _, loc := range p.CoreLocations {
+		if !loc.ReadOnlyOS && loc.Dir != "" {
+			return loc.Dir
+		}
+	}
+	if len(p.CoresDirs) > 0 {
+		return p.CoresDirs[len(p.CoresDirs)-1]
+	}
+	return "/storage/.config/retroarch/cores"
+}
+
+// BuildbotTarget returns the libretro Buildbot target string matching this profile's CPU arch.
+func (p Profile) BuildbotTarget() string {
+	if strings.EqualFold(p.CoreArch, "arm") || runtime.GOARCH == "arm" {
+		return "linux_armhf"
+	}
+	return "linux_aarch64"
+}
+
 // Env abstracts host filesystem/env probing so detection rules are unit-testable.
 type Env struct {
-	AppDir    string
-	Getenv    func(string) string
-	Stat      func(string) bool
-	ReadFile  func(string) string
+	AppDir   string
+	Getenv   func(string) string
+	Stat     func(string) bool
+	ReadFile func(string) string
+}
+
+var (
+	detectCacheMu sync.RWMutex
+	detectCache   = map[string]Profile{}
+)
+
+// ResetDetectCache clears the cached platform detection results (useful for tests).
+func ResetDetectCache() {
+	detectCacheMu.Lock()
+	detectCache = map[string]Profile{}
+	detectCacheMu.Unlock()
 }
 
 func defaultEnv(appDir string) Env {
@@ -67,14 +113,26 @@ func defaultEnv(appDir string) Env {
 	}
 }
 
-// Detect returns the detected CFW profile for the current host.
+// Detect returns the detected CFW profile for the current host (cached).
 func Detect() Profile {
 	return DetectForApp(os.Getenv("ROMM_APP_DIR"))
 }
 
-// DetectForApp returns the detected CFW profile using appDir as a dual-SD placement hint.
+// DetectForApp returns the detected CFW profile using appDir as a dual-SD placement hint (cached).
 func DetectForApp(appDir string) Profile {
-	return DetectWith(defaultEnv(appDir))
+	key := os.Getenv("ROMM_PLATFORM") + "|" + appDir
+	detectCacheMu.RLock()
+	if p, ok := detectCache[key]; ok {
+		detectCacheMu.RUnlock()
+		return p
+	}
+	detectCacheMu.RUnlock()
+
+	p := DetectWith(defaultEnv(appDir))
+	detectCacheMu.Lock()
+	detectCache[key] = p
+	detectCacheMu.Unlock()
+	return p
 }
 
 // DetectWith selects a CFW profile deterministically using explicit env override,
@@ -237,7 +295,12 @@ func rocknixProfile(env Env) Profile {
 		RetroArch32Bin:  "/usr/bin/retroarch32",
 		RetroArchCfg:    "/storage/.config/retroarch/retroarch.cfg",
 		// Prefer OS-bundled Mali/GLES cores (/tmp/cores) over generic desktop Buildbot downloads.
-		CoresDirs:       []string{"/tmp/cores", "/storage/.config/retroarch/cores"},
+		CoresDirs: []string{"/tmp/cores", "/storage/.config/retroarch/cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/tmp/cores", Label: "OS Bundled (Mali/GLES)", ReadOnlyOS: true, Arch: "arm64"},
+			{Dir: "/storage/.config/retroarch/cores", Label: "User Cores", ReadOnlyOS: false, Arch: "arm64"},
+		},
+		CoreArch:        "arm64",
 		ESSystemsPaths:  []string{"/storage/.config/emulationstation/es_systems.cfg", "/etc/emulationstation/es_systems.cfg"},
 		JoypadDirs:      []string{"/tmp/joypads"},
 		ControllerDB:    "/storage/.config/SDL-GameControllerDB/gamecontrollerdb.txt",
@@ -257,7 +320,13 @@ func knulliProfile(_ Env, id, displayName string) Profile {
 		RetroArchBin:    "/usr/bin/retroarch",
 		RetroArch32Bin:  "/usr/bin/retroarch32",
 		RetroArchCfg:    "/userdata/system/configs/retroarch/retroarch.cfg",
-		CoresDirs:       []string{"/userdata/system/configs/retroarch/cores", "/usr/lib/libretro"},
+		// Prefer OS-bundled cores (/usr/lib/libretro) over generic Buildbot downloads.
+		CoresDirs: []string{"/usr/lib/libretro", "/userdata/system/configs/retroarch/cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/usr/lib/libretro", Label: "OS Bundled", ReadOnlyOS: true, Arch: "arm64"},
+			{Dir: "/userdata/system/configs/retroarch/cores", Label: "User Cores", ReadOnlyOS: false, Arch: "arm64"},
+		},
+		CoreArch:        "arm64",
 		ESSystemsPaths:  []string{"/userdata/system/configs/emulationstation/es_systems.cfg", "/usr/share/emulationstation/es_systems.cfg"},
 		JoypadDirs:      []string{"/userdata/system/configs/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/userdata/system/configs/SDL-GameControllerDB/gamecontrollerdb.txt",
@@ -287,6 +356,11 @@ func arkOSProfile(env Env) Profile {
 		RetroArch32Bin:  "/usr/local/bin/retroarch32",
 		RetroArchCfg:    "/home/ark/.config/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/home/ark/.config/retroarch/cores", "/home/ark/.config/retroarch32/cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/home/ark/.config/retroarch/cores", Label: "RetroArch 64-bit", ReadOnlyOS: false, Arch: "arm64"},
+			{Dir: "/home/ark/.config/retroarch32/cores", Label: "RetroArch 32-bit", ReadOnlyOS: false, Arch: "arm"},
+		},
+		CoreArch:        "arm64",
 		ESSystemsPaths:  []string{"/etc/emulationstation/es_systems.cfg"},
 		JoypadDirs:      []string{"/home/ark/.config/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/roms/ports/PortMaster/gamecontrollerdb.txt",
@@ -320,6 +394,12 @@ func muOSProfile(env Env) Profile {
 		RetroArch32Bin:  "/usr/bin/retroarch32",
 		RetroArchCfg:    "/mnt/mmc/MUOS/retroarch/retroarch.cfg",
 		CoresDirs:       []string{"/mnt/mmc/MUOS/core", "/mnt/sdcard/MUOS/core", "/usr/lib/libretro"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/mnt/mmc/MUOS/core", Label: "SD1 Cores", ReadOnlyOS: false, Arch: "arm64"},
+			{Dir: "/mnt/sdcard/MUOS/core", Label: "SD2 Cores", ReadOnlyOS: false, Arch: "arm64"},
+			{Dir: "/usr/lib/libretro", Label: "OS Bundled", ReadOnlyOS: true, Arch: "arm64"},
+		},
+		CoreArch:        "arm64",
 		ESSystemsPaths:  nil,
 		JoypadDirs:      []string{"/mnt/mmc/MUOS/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/opt/muos/device/current/control/gamecontrollerdb.txt",
@@ -339,7 +419,13 @@ func nextUIProfile(_ Env) Profile {
 		RetroArchBin:    "/usr/bin/retroarch",
 		RetroArch32Bin:  "",
 		RetroArchCfg:    "/mnt/SDCARD/.config/retroarch/retroarch.cfg",
-		CoresDirs:       []string{"/mnt/SDCARD/Cores", "/usr/trimui/lib/libretro", "/usr/lib/libretro"},
+		CoresDirs:       []string{"/usr/trimui/lib/libretro", "/usr/lib/libretro", "/mnt/SDCARD/Cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/usr/trimui/lib/libretro", Label: "OS Bundled (TrimUI)", ReadOnlyOS: true, Arch: "arm64"},
+			{Dir: "/usr/lib/libretro", Label: "OS Bundled", ReadOnlyOS: true, Arch: "arm64"},
+			{Dir: "/mnt/SDCARD/Cores", Label: "SD Cores", ReadOnlyOS: false, Arch: "arm64"},
+		},
+		CoreArch:        "arm64",
 		ESSystemsPaths:  nil,
 		JoypadDirs:      []string{"/mnt/SDCARD/.config/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:    "/mnt/SDCARD/Tools/gamecontrollerdb.txt",
@@ -360,6 +446,10 @@ func onionFamilyProfile(id, displayName string) Profile {
 		RetroArch32Bin: "/mnt/SDCARD/RetroArch/retroarch",
 		RetroArchCfg:   "/mnt/SDCARD/RetroArch/.retroarch/retroarch.cfg",
 		CoresDirs:      []string{"/mnt/SDCARD/RetroArch/.retroarch/cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/mnt/SDCARD/RetroArch/.retroarch/cores", Label: "SD RetroArch Cores", ReadOnlyOS: false, Arch: "arm"},
+		},
+		CoreArch:       "arm",
 		ESSystemsPaths: nil,
 		JoypadDirs:     []string{"/mnt/SDCARD/RetroArch/.retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:   "/mnt/SDCARD/RetroArch/.retroarch/gamecontrollerdb.txt",
@@ -399,7 +489,13 @@ func anbernicStockProfile(env Env) Profile {
 		RetroArchBin:   "/usr/bin/retroarch",
 		RetroArch32Bin: "/usr/bin/retroarch32",
 		RetroArchCfg:   "/.config/retroarch/retroarch.cfg",
-		CoresDirs:      []string{"/.config/retroarch/cores", "/usr/lib/libretro"},
+		// Prefer OS-bundled cores (/usr/lib/libretro) over generic Buildbot downloads.
+		CoresDirs: []string{"/usr/lib/libretro", "/.config/retroarch/cores"},
+		CoreLocations: []CoreLocationSpec{
+			{Dir: "/usr/lib/libretro", Label: "OS Bundled", ReadOnlyOS: true, Arch: "arm64"},
+			{Dir: "/.config/retroarch/cores", Label: "User Cores", ReadOnlyOS: false, Arch: "arm64"},
+		},
+		CoreArch:       "arm64",
 		ESSystemsPaths: nil,
 		JoypadDirs:     []string{"/.config/retroarch/autoconfig", "/tmp/joypads"},
 		ControllerDB:   "/mnt/mmc/Roms/APPS/gamecontrollerdb.txt",

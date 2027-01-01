@@ -3,6 +3,7 @@ package syncer
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"romm-sync/internal/romm"
@@ -203,8 +204,27 @@ func (m *Manager) InspectRomStatus(ctx context.Context, romID int, online bool) 
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
+	// Fetch saves and states concurrently.
+	var (
+		wg          sync.WaitGroup
+		srvSaves    []romm.SaveSchema
+		srvSavesErr error
+		srvStates   []romm.StateSchema
+		srvStateErr error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		srvSaves, srvSavesErr = m.client.ListSaves(pctx, romID, m.cfg.DeviceID)
+	}()
+	go func() {
+		defer wg.Done()
+		srvStates, srvStateErr = m.client.ListStates(pctx, romID)
+	}()
+	wg.Wait()
+
 	// Compare Save
-	if srvSaves, err := m.client.ListSaves(pctx, romID, m.cfg.DeviceID); err == nil {
+	if srvSavesErr == nil {
 		var latestSrv *romm.SaveSchema
 		var overallNewestSrv *romm.SaveSchema
 		for i := range srvSaves {
@@ -272,7 +292,7 @@ func (m *Manager) InspectRomStatus(ctx context.Context, romID int, online bool) 
 	}
 
 	// Compare States
-	if srvStates, err := m.client.ListStates(pctx, romID); err == nil {
+	if srvStateErr == nil {
 		activeCore := m.ActiveCoreFor(lr.PlatformDir, filepath.Base(lr.LocalPath), lr.CoreOverride)
 		latestBySlot := pickLatestRemoteBySlotForCore(srvStates, lr.RomStem, activeCore)
 		out.ServerStateCount = len(srvStates)

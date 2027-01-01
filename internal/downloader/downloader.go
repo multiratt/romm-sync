@@ -351,6 +351,67 @@ func (d *Downloader) ScanAndSyncLocalRoms(ctx context.Context, platDirs map[int]
 	}
 
 	sum.Checked = len(allRoms)
+	// Pre-read each platform ROM directory once into memory to avoid thousands of os.Stat syscalls.
+	type cachedDirListing struct {
+		exists bool
+		files  map[string]int64 // lowercase filename -> file size
+		dirs   map[string]bool  // lowercase subdir name -> true
+	}
+	dirCache := map[string]cachedDirListing{}
+	getDirListing := func(platDir string) cachedDirListing {
+		if dl, ok := dirCache[platDir]; ok {
+			return dl
+		}
+		platAbs := d.opts.Paths.PlatformRomDir(platDir)
+		entries, rErr := os.ReadDir(platAbs)
+		if rErr != nil {
+			dl := cachedDirListing{exists: false}
+			dirCache[platDir] = dl
+			return dl
+		}
+		dl := cachedDirListing{
+			exists: true,
+			files:  make(map[string]int64, len(entries)),
+			dirs:   map[string]bool{},
+		}
+		for _, e := range entries {
+			key := strings.ToLower(e.Name())
+			if e.IsDir() {
+				dl.dirs[key] = true
+				continue
+			}
+			if fi, iErr := e.Info(); iErr == nil {
+				dl.files[key] = fi.Size()
+			}
+		}
+		dirCache[platDir] = dl
+		return dl
+	}
+	mayHaveLocalMatch := func(r store.Rom, dl cachedDirListing) bool {
+		if !dl.exists {
+			return false
+		}
+		if r.FSName != "" {
+			sn := strings.ToLower(sanitizeFileName(r.FSName))
+			if dl.dirs[sn] {
+				return true
+			}
+			if sz, ok := dl.files[sn]; ok && (r.FSSizeBytes <= 0 || sz == r.FSSizeBytes) {
+				return true
+			}
+		}
+		if r.FSNameNoExt != "" && dl.dirs[strings.ToLower(sanitizeFileName(r.FSNameNoExt))] {
+			return true
+		}
+		for _, f := range r.Files {
+			fn := strings.ToLower(sanitizeFileName(f.FileName))
+			if sz, ok := dl.files[fn]; ok && (f.FileSizeBytes <= 0 || sz == f.FileSizeBytes) {
+				return true
+			}
+		}
+		return false
+	}
+
 	for idx, r := range allRoms {
 		if ctx.Err() != nil {
 			break
@@ -368,6 +429,9 @@ func (d *Downloader) ScanAndSyncLocalRoms(ctx context.Context, platDirs map[int]
 		}
 		if platDir == "" {
 			platDir = r.PlatformSlug
+		}
+		if !mayHaveLocalMatch(r, getDirListing(platDir)) {
+			continue
 		}
 		if _, _, linked := d.AutoLinkMatchingLocalRom(platDir, r, nil); linked {
 			sum.Linked++

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"romm-sync/internal/downloader"
+	"romm-sync/internal/platform"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/store"
 	"romm-sync/internal/ui/gfx"
@@ -640,7 +641,7 @@ func (a *App) renderHomeExitModal(c *gfx.Canvas) {
 	c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
 	c.StrokeRoundRect(mx, my, mw, mh, 12, colAccent)
 	c.DrawTextClipped(mx+22, my+34, mw-44, "Exit RomM-Sync?", 17, true, colText)
-	c.DrawTextClipped(mx+22, my+62, mw-44, "Return to ROCKNIX / EmulationStation?", 12.5, false, colMuted)
+	c.DrawTextClipped(mx+22, my+62, mw-44, fmt.Sprintf("Return to %s?", platform.DetectForApp(a.cfg.AppDir()).DisplayName), 12.5, false, colMuted)
 	if pend > 0 {
 		c.DrawTextClipped(mx+22, my+88, mw-44, fmt.Sprintf("%d offline save(s) queued — will sync next time online.", pend), 11, true, colWarn)
 	}

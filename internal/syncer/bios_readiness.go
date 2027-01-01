@@ -154,6 +154,13 @@ type EmulatorReadinessEntry struct {
 	Downloaded         bool        `json:"downloaded"`
 	InRetroArch        bool        `json:"in_retroarch"`
 	DownloadedPath     string      `json:"downloaded_path,omitempty"`
+	Detected           bool        `json:"detected"`
+	DetectedPaths      []string    `json:"detected_paths,omitempty"`
+	ActivePath         string      `json:"active_path,omitempty"`
+	HasOSBundled       bool        `json:"has_os_bundled"`
+	HasBackup          bool        `json:"has_backup"`
+	BackupOriginalPath string      `json:"backup_original_path,omitempty"`
+	BackupCreatedAt    string      `json:"backup_created_at,omitempty"`
 	CoreStatus         string      `json:"core_status"`
 	SupportsHLE        bool        `json:"supports_hle"`
 	BIOSRequired       bool        `json:"bios_required"`
@@ -164,6 +171,15 @@ type EmulatorReadinessEntry struct {
 	BIOSTotalCount     int         `json:"bios_total_count"`
 	BIOSEntries        []BIOSEntry `json:"bios_entries"`
 	OverallStatus      string      `json:"overall_status"` // READY | PARTIAL | MISSING
+}
+
+// BIOSCompatBundle holds BIOS catalog, Core compatibility catalog, required cores,
+// and unified overview computed from a single scan pass.
+type BIOSCompatBundle struct {
+	BIOSEntries   []BIOSEntry
+	CoreEntries   []CoreCompatEntry
+	RequiredCores []RequiredCoreEntry
+	Overview      *BIOSOverview
 }
 
 // BIOSOverview bundles unified emulator cards plus any unmatched BIOS files.
@@ -316,8 +332,7 @@ func FindLocalBIOSForCore(biosDir, core string) (string, bool) {
 				continue
 			}
 			full := filepath.Join(biosDir, actual)
-			md5sum, _ := MD5File(full)
-			crcsum, _ := CRC32File(full)
+			md5sum, crcsum, _ := HashFileMD5AndCRC32(full)
 			if isOfficialBIOS(cand, crcsum, md5sum) {
 				return actual, true
 			}
@@ -530,11 +545,29 @@ func shortStrLocal(s string, n int) string {
 	return s[:n]
 }
 
+// BuildBIOSCompatBundle builds BIOS catalog, Core compat entries, required cores, and overview
+// in a single scan/fetch pass so UI screens avoid duplicate hashing and HTTP requests.
+func (m *Manager) BuildBIOSCompatBundle(ctx context.Context, coresDir string, androidTarget bool, online bool) (*BIOSCompatBundle, error) {
+	biosList, biosErr := m.BuildBIOSCatalog(ctx, online)
+	reqs := m.BuildRequiredCoresForPlatforms(coresDir, androidTarget)
+	coreList, _ := m.buildCoreCompatCatalogWithBIOS(ctx, online, biosList)
+	ov := m.buildBIOSOverviewFromData(reqs, biosList)
+	return &BIOSCompatBundle{
+		BIOSEntries:   biosList,
+		CoreEntries:   coreList,
+		RequiredCores: reqs,
+		Overview:      ov,
+	}, biosErr
+}
+
 // BuildBIOSOverview builds unified per-emulator Core + BIOS readiness cards plus unmatched BIOS entries.
 func (m *Manager) BuildBIOSOverview(ctx context.Context, coresDir string, androidTarget bool, online bool) (*BIOSOverview, error) {
 	reqs := m.BuildRequiredCoresForPlatforms(coresDir, androidTarget)
 	biosList, biosErr := m.BuildBIOSCatalog(ctx, online)
+	return m.buildBIOSOverviewFromData(reqs, biosList), biosErr
+}
 
+func (m *Manager) buildBIOSOverviewFromData(reqs []RequiredCoreEntry, biosList []BIOSEntry) *BIOSOverview {
 	plats, _ := m.store.ListPlatforms()
 	platByName := map[string]store.Platform{}
 	platByDir := map[string]store.Platform{}
@@ -552,16 +585,23 @@ func (m *Manager) BuildBIOSOverview(ctx context.Context, coresDir string, androi
 
 	for _, r := range reqs {
 		card := EmulatorReadinessEntry{
-			CoreName:       r.CoreName,
-			DisplayName:    r.DisplayName,
-			SoFileName:     r.SoFileName,
-			Platforms:      r.Platforms,
-			LocalVersion:   r.LocalVersion,
-			Downloaded:     r.Downloaded,
-			InRetroArch:    r.InRetroArch,
-			DownloadedPath: r.DownloadedPath,
-			CoreStatus:     r.Status,
-			SupportsHLE:    emu.CoreSupportsHLE(r.CoreName),
+			CoreName:           r.CoreName,
+			DisplayName:        r.DisplayName,
+			SoFileName:         r.SoFileName,
+			Platforms:          r.Platforms,
+			LocalVersion:       r.LocalVersion,
+			Downloaded:         r.Downloaded,
+			InRetroArch:        r.InRetroArch,
+			DownloadedPath:     r.DownloadedPath,
+			Detected:           r.Detected,
+			DetectedPaths:      r.DetectedPaths,
+			ActivePath:         r.ActivePath,
+			HasOSBundled:       r.HasOSBundled,
+			HasBackup:          r.HasBackup,
+			BackupOriginalPath: r.BackupOriginalPath,
+			BackupCreatedAt:    r.BackupCreatedAt,
+			CoreStatus:         r.Status,
+			SupportsHLE:        emu.CoreSupportsHLE(r.CoreName),
 		}
 
 		// Collect matching platform dirs for this emulator.
@@ -700,7 +740,7 @@ func (m *Manager) BuildBIOSOverview(ctx context.Context, coresDir string, androi
 			ov.OtherBIOS = append(ov.OtherBIOS, b)
 		}
 	}
-	return ov, biosErr
+	return ov
 }
 
 // Keep unused import check satisfied if slices is ever needed.

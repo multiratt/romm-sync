@@ -13,9 +13,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"romm-sync/internal/emu"
+	"romm-sync/internal/platform"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/romm"
 	"romm-sync/internal/store"
@@ -159,18 +161,25 @@ func resolvePlatformForBIOS(fileName string, platByDir map[string]store.Platform
 }
 
 type CoreCompatEntry struct {
-	Core            string
-	DisplayName     string
-	PlatformName    string
-	LocalVersion    string
-	LocalRAVersion  string
-	ServerVersion   string
-	ServerRAVersion string
-	Installed       bool
-	InRetroArch     bool
-	BIOSStatus      BIOSStatus
-	BIOSDetail      string
-	Status          string // MATCH | READY | VER DIFF | BIOS DIFF | CORE MISSING | NO SERVER DATA
+	Core               string
+	DisplayName        string
+	PlatformName       string
+	LocalVersion       string
+	LocalRAVersion     string
+	ServerVersion      string
+	ServerRAVersion    string
+	Installed          bool
+	InRetroArch        bool
+	Detected           bool
+	DetectedPaths      []string
+	ActivePath         string
+	HasOSBundled       bool
+	HasBackup          bool
+	BackupOriginalPath string
+	BackupCreatedAt    string
+	BIOSStatus         BIOSStatus
+	BIOSDetail         string
+	Status             string // MATCH | READY | VER DIFF | BIOS DIFF | CORE MISSING | NO SERVER DATA
 }
 
 type CompatWarning struct {
@@ -233,7 +242,15 @@ func truncateLabel(s string, maxLen int) string {
 }
 
 func CRC32File(path string) (string, error) {
-	f, err := os.Open(path)
+	clean := filepath.Clean(path)
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return "", err
+	}
+	if entry, ok := hashCacheLookup(clean, fi); ok && entry.crc32 != "" {
+		return entry.crc32, nil
+	}
+	f, err := os.Open(clean)
 	if err != nil {
 		return "", err
 	}
@@ -242,7 +259,9 @@ func CRC32File(path string) (string, error) {
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	return strings.ToUpper(hex.EncodeToString(h.Sum(nil))), nil
+	sum := strings.ToUpper(hex.EncodeToString(h.Sum(nil)))
+	hashCacheStore(clean, fi, "", sum)
+	return sum, nil
 }
 
 func ComputeCompatLabels(biosDir, core, coreVer, raVer string, fwSpecs []rocknix.CoreFirmwareSpec) []string {
@@ -385,7 +404,7 @@ func (m *Manager) tagSaveLabelsBestEffort(ctx context.Context, saveID int, core 
 	if saveID <= 0 || m.client == nil {
 		return
 	}
-	info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+	info := rocknix.ReadCoreInfo("", core)
 	ver := m.ReadLocalCoreVersion(core)
 	if ver == "" {
 		ver = info.Version
@@ -403,7 +422,7 @@ func (m *Manager) tagStateLabelsBestEffort(ctx context.Context, stateID int, cor
 	if stateID <= 0 || m.client == nil {
 		return
 	}
-	info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+	info := rocknix.ReadCoreInfo("", core)
 	ver := m.ReadLocalCoreVersion(core)
 	if ver == "" {
 		ver = info.Version
@@ -465,7 +484,7 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 			continue
 		}
 		seenCores[core] = true
-		info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+		info := rocknix.ReadCoreInfo("", core)
 		p := platByDir[strings.ToLower(lr.PlatformDir)]
 		for _, spec := range info.Firmwares {
 			bn := filepath.Base(spec.Path)
@@ -488,7 +507,27 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 			}
 		}
 	}
-	if infoEntries, err := os.ReadDir(rocknix.InstalledCoresDir); err == nil {
+	// Scan all detected OS info directories instead of hardcoding /tmp/cores.
+	var infoScanDirs []string
+	if m.HostPlatform() != "android" {
+		for _, loc := range platform.DetectForApp(m.cfg.AppDir()).CoreLocations {
+			d := loc.InfoDir
+			if d == "" {
+				d = loc.Dir
+			}
+			if d != "" {
+				infoScanDirs = append(infoScanDirs, d)
+			}
+		}
+	}
+	if len(infoScanDirs) == 0 && m.HostPlatform() != "android" {
+		infoScanDirs = []string{rocknix.InstalledCoresDir}
+	}
+	for _, infoDir := range infoScanDirs {
+		infoEntries, err := os.ReadDir(infoDir)
+		if err != nil {
+			continue
+		}
 		for _, de := range infoEntries {
 			if de.IsDir() || !strings.HasSuffix(de.Name(), "_libretro.info") {
 				continue
@@ -498,7 +537,7 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 				continue
 			}
 			seenCores[core] = true
-			info := rocknix.ReadCoreInfo("", core)
+			info := rocknix.ReadCoreInfo(infoDir, core)
 			for _, spec := range info.Firmwares {
 				bn := filepath.Base(spec.Path)
 				// Only surface core firmware entries when matched to a cached platform or known BIOS.
@@ -560,8 +599,7 @@ func (m *Manager) BuildBIOSCatalog(ctx context.Context, online bool) ([]BIOSEntr
 			e.LocalPath = full
 			e.LocalSize = fi.Size()
 			e.LocalModTime = fi.ModTime()
-			e.LocalMD5, _ = MD5File(full)
-			e.LocalCRC, _ = CRC32File(full)
+			e.LocalMD5, e.LocalCRC, _ = HashFileMD5AndCRC32(full)
 			if _, ok := knownBIOSMap[strings.ToLower(name)]; ok {
 				e.IsKnownBIOS = true
 				if e.PlatformID == 0 {
@@ -864,6 +902,10 @@ func (m *Manager) SyncAllBIOSFromServer(ctx context.Context, overwriteDiff bool,
 
 func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]CoreCompatEntry, error) {
 	biosList, _ := m.BuildBIOSCatalog(ctx, online)
+	return m.buildCoreCompatCatalogWithBIOS(ctx, online, biosList)
+}
+
+func (m *Manager) buildCoreCompatCatalogWithBIOS(ctx context.Context, online bool, biosList []BIOSEntry) ([]CoreCompatEntry, error) {
 	biosByCore := map[string][]BIOSEntry{}
 	for _, be := range biosList {
 		for _, c := range be.UsedByCores {
@@ -883,9 +925,14 @@ func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]Co
 	if isAndroid {
 		androidDetected = DetectAndroidRetroArchCores(m.androidRetroArchRoot(), m.androidCoresDir(), m.detectedCoresCachePath())
 	}
+	installedSnap := m.installedSnapshot()
 	raLocal := m.RetroArchVersion()
 	locals, _ := m.store.ListLocalRoms()
 	coreMap := map[string]*CoreCompatEntry{}
+	var labelTargets []struct {
+		romID int
+		key   string
+	}
 	for _, lr := range locals {
 		core := m.ActiveCoreFor(lr.PlatformDir, filepath.Base(lr.LocalPath), lr.CoreOverride)
 		if core == "" {
@@ -901,26 +948,34 @@ func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]Co
 			if p, ok := platByDir[strings.ToLower(lr.PlatformDir)]; ok && p.Name != "" {
 				pName = p.Name
 			}
+			insp := m.InspectCore(canon)
 			entry := &CoreCompatEntry{
 				Core:           core,
 				DisplayName:    emu.RetroArchCoreDisplayLabel(canon),
 				PlatformName:   pName,
 				LocalRAVersion: raLocal,
+				Detected:       insp.Detected,
+				DetectedPaths:  m.detectedPathsSummary(insp),
+				ActivePath:     insp.ActivePath,
+				HasOSBundled:   insp.HasOSBundled,
+				HasBackup:      insp.Backup != nil,
 				BIOSStatus:     BIOSMatch,
 				Status:         "NO SERVER DATA",
+			}
+			if insp.Backup != nil {
+				entry.BackupOriginalPath = insp.Backup.OriginalPath
+				entry.BackupCreatedAt = insp.Backup.CreatedAt
 			}
 			if isAndroid {
 				dc := androidDetected[key]
 				entry.LocalVersion = firstNonEmpty(dc.Version, m.ReadLocalCoreVersion(canon))
 				entry.InRetroArch = dc.InRetroArch
-				// On Android, RetroArch cores live inside RetroArch's private dir so freshly
-				// installed cores may not have a config folder until first launch.
 				entry.Installed = true
 			} else {
 				info := rocknix.ReadCoreInfo("", core)
 				entry.LocalVersion = info.Version
-				resolved := rocknix.ResolveInstalledCore(core, m.installed)
-				entry.Installed = resolved != ""
+				resolved := rocknix.ResolveInstalledCore(core, installedSnap)
+				entry.Installed = resolved != "" || insp.Detected
 				entry.InRetroArch = entry.Installed
 			}
 			if !entry.Installed {
@@ -928,20 +983,37 @@ func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]Co
 			}
 			coreMap[key] = entry
 		}
-		// Inspect server state/save labels for this ROM (best-effort, online only).
 		if online && m.client != nil {
+			labelTargets = append(labelTargets, struct {
+				romID int
+				key   string
+			}{romID: lr.RomID, key: key})
+		}
+	}
+
+	// Inspect server state/save labels concurrently with bounded 4-worker pool.
+	if online && m.client != nil && len(labelTargets) > 0 {
+		var labelMu sync.Mutex
+		hasBoth := func(key string) bool {
+			labelMu.Lock()
+			defer labelMu.Unlock()
+			e := coreMap[key]
+			return e == nil || (e.ServerVersion != "" && e.ServerRAVersion != "")
+		}
+		applyLabels := func(key string, labels []string) {
+			if len(labels) == 0 {
+				return
+			}
+			meta := ParseCompatLabels(labels)
+			if meta.Core != "" && emu.CanonicalCoreName(meta.Core) != key {
+				return
+			}
+			if meta.CoreVersion == "" && meta.RetroArchVersion == "" {
+				return
+			}
+			labelMu.Lock()
 			entry := coreMap[key]
-			applyLabels := func(labels []string) {
-				if len(labels) == 0 {
-					return
-				}
-				meta := ParseCompatLabels(labels)
-				if meta.Core != "" && emu.CanonicalCoreName(meta.Core) != key {
-					return
-				}
-				if meta.CoreVersion == "" && meta.RetroArchVersion == "" {
-					return
-				}
+			if entry != nil {
 				if entry.ServerVersion == "" && meta.CoreVersion != "" {
 					entry.ServerVersion = meta.CoreVersion
 				}
@@ -949,38 +1021,62 @@ func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]Co
 					entry.ServerRAVersion = meta.RetroArchVersion
 				}
 			}
-			if entry.ServerVersion == "" || entry.ServerRAVersion == "" {
-				pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-				states, sErr := m.client.ListStates(pctx, lr.RomID)
-				cancel()
-				if sErr == nil {
-					for _, rs := range states {
-						applyLabels(rs.Labels)
-						if entry.ServerVersion != "" && entry.ServerRAVersion != "" {
-							break
-						}
-					}
-				}
-			}
-			if entry.ServerVersion == "" || entry.ServerRAVersion == "" {
-				pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-				saves, sErr := m.client.ListSaves(pctx, lr.RomID, m.cfg.DeviceID)
-				cancel()
-				if sErr == nil {
-					for _, sv := range saves {
-						applyLabels(sv.Labels)
-						if entry.ServerVersion != "" && entry.ServerRAVersion != "" {
-							break
-						}
-					}
-				}
-			}
+			labelMu.Unlock()
 		}
+		workers := 4
+		if len(labelTargets) < workers {
+			workers = len(labelTargets)
+		}
+		jobs := make(chan struct {
+			romID int
+			key   string
+		}, len(labelTargets))
+		for _, lt := range labelTargets {
+			jobs <- lt
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for lt := range jobs {
+					if hasBoth(lt.key) {
+						continue
+					}
+					pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+					states, sErr := m.client.ListStates(pctx, lt.romID)
+					cancel()
+					if sErr == nil {
+						for _, rs := range states {
+							applyLabels(lt.key, rs.Labels)
+							if hasBoth(lt.key) {
+								break
+							}
+						}
+					}
+					if hasBoth(lt.key) {
+						continue
+					}
+					pctx, cancel = context.WithTimeout(ctx, 6*time.Second)
+					saves, sErr := m.client.ListSaves(pctx, lt.romID, m.cfg.DeviceID)
+					cancel()
+					if sErr == nil {
+						for _, sv := range saves {
+							applyLabels(lt.key, sv.Labels)
+							if hasBoth(lt.key) {
+								break
+							}
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	out := make([]CoreCompatEntry, 0, len(coreMap))
 	for key, e := range coreMap {
-		// Link BIOS status for this core.
 		var diffNames, missNames []string
 		for _, be := range biosByCore[key] {
 			switch be.Status {
@@ -1026,15 +1122,22 @@ func (m *Manager) BuildCoreCompatCatalog(ctx context.Context, online bool) ([]Co
 
 // RequiredCoreEntry describes a libretro core required by one or more platforms in the user's library.
 type RequiredCoreEntry struct {
-	CoreName       string   `json:"core_name"`
-	DisplayName    string   `json:"display_name"`
-	SoFileName     string   `json:"so_file_name"`
-	Platforms      []string `json:"platforms"`
-	LocalVersion   string   `json:"local_version,omitempty"`
-	Downloaded     bool     `json:"downloaded"`
-	InRetroArch    bool     `json:"in_retroarch"`
-	Status         string   `json:"status,omitempty"`
-	DownloadedPath string   `json:"downloaded_path,omitempty"`
+	CoreName           string   `json:"core_name"`
+	DisplayName        string   `json:"display_name"`
+	SoFileName         string   `json:"so_file_name"`
+	Platforms          []string `json:"platforms"`
+	LocalVersion       string   `json:"local_version,omitempty"`
+	Downloaded         bool     `json:"downloaded"`
+	InRetroArch        bool     `json:"in_retroarch"`
+	Status             string   `json:"status,omitempty"`
+	DownloadedPath     string   `json:"downloaded_path,omitempty"`
+	Detected           bool     `json:"detected"`
+	DetectedPaths      []string `json:"detected_paths,omitempty"`
+	ActivePath         string   `json:"active_path,omitempty"`
+	HasOSBundled       bool     `json:"has_os_bundled"`
+	HasBackup          bool     `json:"has_backup"`
+	BackupOriginalPath string   `json:"backup_original_path,omitempty"`
+	BackupCreatedAt    string   `json:"backup_created_at,omitempty"`
 }
 
 // BuildRequiredCoresForPlatforms inspects cached platforms and returns deduplicated required libretro cores.
@@ -1047,6 +1150,7 @@ func (m *Manager) BuildRequiredCoresForPlatforms(coresDir string, androidTarget 
 	if androidTarget {
 		androidDetected = DetectAndroidRetroArchCores(m.androidRetroArchRoot(), coresDir, m.detectedCoresCachePath())
 	}
+	installedSnap := m.installedSnapshot()
 	byCore := map[string]*RequiredCoreEntry{}
 	for _, p := range filterActivePlatforms(plats) {
 		rawCore := m.ActiveCoreFor(p.RocknixDir, "", "")
@@ -1063,10 +1167,20 @@ func (m *Manager) BuildRequiredCoresForPlatforms(coresDir string, androidTarget 
 			if androidTarget {
 				soName = emu.AndroidCoreFileName(canonical)
 			}
+			insp := m.InspectCore(canonical)
 			entry = &RequiredCoreEntry{
-				CoreName:    canonical,
-				DisplayName: emu.RetroArchCoreDisplayLabel(canonical),
-				SoFileName:  soName,
+				CoreName:      canonical,
+				DisplayName:   emu.RetroArchCoreDisplayLabel(canonical),
+				SoFileName:    soName,
+				Detected:      insp.Detected,
+				DetectedPaths: m.detectedPathsSummary(insp),
+				ActivePath:    insp.ActivePath,
+				HasOSBundled:  insp.HasOSBundled,
+				HasBackup:     insp.Backup != nil,
+			}
+			if insp.Backup != nil {
+				entry.BackupOriginalPath = insp.Backup.OriginalPath
+				entry.BackupCreatedAt = insp.Backup.CreatedAt
 			}
 			if coresDir != "" && soName != "" {
 				cand := filepath.Join(coresDir, soName)
@@ -1089,7 +1203,7 @@ func (m *Manager) BuildRequiredCoresForPlatforms(coresDir string, androidTarget 
 				}
 			} else {
 				entry.LocalVersion = rocknix.ReadCoreVersion("", canonical)
-				if rocknix.ResolveInstalledCore(canonical, m.installed) != "" {
+				if rocknix.ResolveInstalledCore(canonical, installedSnap) != "" || insp.Detected {
 					entry.InRetroArch = true
 					entry.Status = "SYNC"
 				} else {
@@ -1124,33 +1238,21 @@ func (m *Manager) BuildRequiredCoresForPlatforms(coresDir string, androidTarget 
 	return out
 }
 
-// UpdateRocknixCore downloads a Linux aarch64 nightly core from Libretro Buildbot into UserCoresDir.
+// UpdateRocknixCore installs or reinstalls a core for the current OS using location-preserving backup.
 func (m *Manager) UpdateRocknixCore(ctx context.Context, coreName string) (string, error) {
-	path, err := emu.DownloadLibretroCore(ctx, "", "linux_aarch64", coreName, rocknix.UserCoresDir)
+	insp, err := m.InstallCoreWithBackup(ctx, coreName, "")
 	if err != nil {
 		return "", err
 	}
-	m.mu.Lock()
-	m.installed = rocknix.ScanInstalledCores("")
-	m.mu.Unlock()
-	return path, nil
+	if insp.Backup != nil && insp.Backup.InstalledPath != "" {
+		return insp.Backup.InstalledPath, nil
+	}
+	return insp.ActivePath, nil
 }
 
 // UpdateAllRocknixCores updates all required cores for platforms in the library.
 func (m *Manager) UpdateAllRocknixCores(ctx context.Context, onProgress func(string)) (int, []string) {
-	reqs := m.BuildRequiredCoresForPlatforms(rocknix.UserCoresDir, false)
-	updated := 0
-	var errs []string
-	for i, r := range reqs {
-		if onProgress != nil {
-			onProgress(fmt.Sprintf("Updating %s (%d/%d)...", r.CoreName, i+1, len(reqs)))
-		}
-		if _, err := m.UpdateRocknixCore(ctx, r.CoreName); err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", r.CoreName, err))
-		} else {
-			updated++
-		}
-	}
+	updated, _, errs := m.UpdateAllCoresWithOpts(ctx, true, onProgress)
 	return updated, errs
 }
 

@@ -164,6 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingLaunchIntent: Intent? = null
     private var retriedBounceLaunch: Boolean = false
     private var lastOnlineCheckAtMs: Long = 0L
+    private var lastRecentRefreshAtMs: Long = 0L
     private var lastUpdateCheckAtMs: Long = 0L
     private var periodicUpdateJob: Job? = null
     @Volatile private var hostInForeground: Boolean = true
@@ -287,12 +288,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadInitialData() {
         viewModelScope.launch {
+            // Render cached SQLite data immediately before hitting the network.
+            refreshLocalLists()
+            refreshRecentGames(forceNetwork = false)
             refreshOnlineAndDashboard()
-            refreshLists()
             if (_state.value.dashboard.online && _state.value.config.autoSyncOnStartup) {
+                var changed = false
                 runCatching {
                     RommCoreRepository.refreshCatalog {}
-                    refreshLists()
+                    changed = true
                 }
                 if (_state.value.config.biosSyncMode != "off") {
                     runCatching { RommCoreRepository.smartSyncAllBios(_state.value.config.biosSyncMode) {} }
@@ -300,10 +304,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     val res = RommCoreRepository.syncAll {}
                     if (res.conflicts.isNotEmpty() || res.uploaded > 0 || res.downloaded > 0) {
-                        refreshLists()
-                        refreshOnlineAndDashboard()
+                        changed = true
                     }
                 }
+                if (changed) {
+                    refreshLocalLists()
+                    refreshRecentGames(forceNetwork = true)
+                    refreshOnlineAndDashboard()
+                }
+            } else if (_state.value.dashboard.online) {
+                refreshRecentGames(forceNetwork = true)
             }
         }
     }
@@ -327,18 +337,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (status.changed || hadStaleOfflineBadge || syncedChanges) {
-                    refreshLists()
+                    refreshLocalLists()
+                    refreshRecentGames(forceNetwork = syncedChanges || status.changed)
                 }
             }
         }
     }
 
-    fun refreshLists() {
+    fun refreshLocalLists() {
         viewModelScope.launch {
             runCatching {
                 val plats = RommCoreRepository.listPlatforms()
                 val dl = RommCoreRepository.listRoms(downloadedOnly = true)
-                val rec = RommCoreRepository.listRecentGames(30)
                 val conflicts = RommCoreRepository.listConflicts()
                 val dash = RommCoreRepository.getDashboard()
                 val cur = _state.value
@@ -349,7 +359,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         platforms = plats,
                         downloadedRoms = dl,
-                        recentGames = rec,
                         conflicts = conflicts,
                         dashboard = dash,
                         platformRoms = platRoms,
@@ -358,6 +367,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun refreshRecentGames(forceNetwork: Boolean = false) {
+        viewModelScope.launch {
+            // Show local cached recent list immediately when empty or stale.
+            if (_state.value.recentGames.isEmpty()) {
+                runCatching { RommCoreRepository.listRecentGamesCached(30) }
+                    .onSuccess { cached ->
+                        if (cached.isNotEmpty()) {
+                            _state.update { it.copy(recentGames = cached) }
+                        }
+                    }
+            }
+            val now = System.currentTimeMillis()
+            val online = _state.value.dashboard.online
+            val stale = (now - lastRecentRefreshAtMs) > 30_000L
+            if (!forceNetwork && (!online || (!stale && _state.value.recentGames.isNotEmpty()))) {
+                return@launch
+            }
+            runCatching {
+                val rec = RommCoreRepository.listRecentGames(30)
+                if (online) lastRecentRefreshAtMs = System.currentTimeMillis()
+                _state.update { it.copy(recentGames = rec) }
+            }
+        }
+    }
+
+    fun refreshLists() {
+        refreshLocalLists()
+        refreshRecentGames(forceNetwork = false)
     }
 
     fun loginPassword(url: String, user: String, pass: String, insecure: Boolean) {
@@ -476,11 +515,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: RootTab) {
         _state.update { it.copy(activeTab = tab, backStack = emptyList()) }
-        if (tab == RootTab.RECENT || tab == RootTab.DOWNLOADS || tab == RootTab.HOME) {
-            refreshLists()
-        }
-        if (tab == RootTab.SETTINGS) {
-            loadSettingsExtras()
+        when (tab) {
+            RootTab.HOME, RootTab.DOWNLOADS -> refreshLocalLists()
+            RootTab.RECENT -> refreshRecentGames(forceNetwork = false)
+            RootTab.SETTINGS -> loadSettingsExtras()
+            RootTab.SEARCH -> Unit
         }
     }
 
@@ -548,6 +587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(searchQuery = q) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
+            if (q.isNotBlank()) delay(150L)
             runCatching {
                 val results = if (q.isBlank()) emptyList() else RommCoreRepository.listRoms(query = q)
                 _state.update { it.copy(searchResults = results) }
@@ -1103,10 +1143,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val key = cur.editingInputProfileKey.ifBlank { GamepadSupport.DEFAULT_PROFILE_KEY }
             val nextMap = cur.inputProfiles + (key to AndroidInputProfile())
             saveInputProfilesLocked(nextMap, cur.activeInputProfileMode)
-            cur.copy(
+            val nextState = cur.copy(
                 inputProfiles = nextMap,
                 snackbarMessage = "Profile '$key' reset to defaults",
             )
+            syncAndroidInputOverridesAsync(nextState)
+            logInputEvent("profile reset key=\"$key\"")
+            nextState
         }
     }
 
@@ -1250,41 +1293,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(sessionDiagAlert = null) }
     }
 
+    private suspend fun refreshCoreAndBiosState() {
+        runCatching { RommCoreRepository.buildSettingsBundle() }
+            .onSuccess { bundle ->
+                _state.update {
+                    it.copy(
+                        biosOverview = bundle.overview,
+                        biosEntries = bundle.biosEntries,
+                        requiredCores = bundle.requiredCores,
+                    )
+                }
+            }
+            .onFailure { err ->
+                RommCoreRepository.logMessage("buildSettingsBundle failed: ${err.message}")
+            }
+    }
+
     fun downloadAndroidCore(coreName: String) {
         viewModelScope.launch {
-            _state.update { it.copy(busyMessage = "Downloading $coreName core (.so)...") }
+            _state.update { it.copy(busyMessage = "Installing $coreName core (.so)...") }
             runCatching {
-                val path = RommCoreRepository.downloadAndroidCore(coreName)
-                val reqs = RommCoreRepository.listRequiredCores()
+                val insp = RommCoreRepository.installAndroidCoreWithBackup(coreName)
+                refreshCoreAndBiosState()
+                val msg = if (insp.backup != null) {
+                    "Reinstalled ${insp.soFileName} (backup saved)"
+                } else {
+                    "Installed ${insp.soFileName}"
+                }
                 _state.update {
                     it.copy(
                         busyMessage = null,
-                        requiredCores = reqs,
-                        snackbarMessage = "Saved to RomM-Sync/cores/${path.substringAfterLast('/')}",
+                        snackbarMessage = msg,
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(busyMessage = null, snackbarMessage = "Core download failed: ${err.message}") }
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Core install failed: ${err.message}") }
             }
         }
     }
 
-    fun downloadAllAndroidCores() {
+    fun rollbackAndroidCore(coreName: String) {
         viewModelScope.launch {
-            _state.update { it.copy(busyMessage = "Downloading required cores...") }
+            _state.update { it.copy(busyMessage = "Rolling back $coreName...") }
             runCatching {
-                val res = RommCoreRepository.downloadAllAndroidCores { msg ->
+                val insp = RommCoreRepository.rollbackAndroidCore(coreName)
+                refreshCoreAndBiosState()
+                val msg = if (insp.activePath.isNotBlank()) {
+                    "Rolled back $coreName -> ${insp.activePath}"
+                } else {
+                    "Rolled back $coreName"
+                }
+                _state.update { it.copy(busyMessage = null, snackbarMessage = msg) }
+            }.onFailure { err ->
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Rollback failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun downloadAllAndroidCores(reinstallExisting: Boolean = false) {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(busyMessage = if (reinstallExisting) "Backing up & reinstalling cores..." else "Installing missing cores...")
+            }
+            runCatching {
+                val res = RommCoreRepository.downloadAllAndroidCores(reinstallExisting) { msg ->
                     _state.update { it.copy(busyMessage = msg) }
                 }
-                val reqs = RommCoreRepository.listRequiredCores()
+                refreshCoreAndBiosState()
                 val msg = if (res.errors.isNotEmpty()) {
-                    "Downloaded ${res.downloaded}, err: ${res.errors.first()}"
+                    "Updated ${res.downloaded} (skip ${res.skipped}), err: ${res.errors.first()}"
                 } else {
-                    "Downloaded ${res.downloaded} core(s) to RomM-Sync/cores/"
+                    "Updated ${res.downloaded} core(s), skipped ${res.skipped}"
                 }
-                _state.update { it.copy(busyMessage = null, requiredCores = reqs, snackbarMessage = msg) }
+                _state.update { it.copy(busyMessage = null, snackbarMessage = msg) }
             }.onFailure { err ->
-                _state.update { it.copy(busyMessage = null, snackbarMessage = "Core download failed: ${err.message}") }
+                _state.update { it.copy(busyMessage = null, snackbarMessage = "Core install failed: ${err.message}") }
             }
         }
     }
@@ -1360,6 +1443,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     delay(150L)
                 }
                 val reqs = RommCoreRepository.syncRequiredCores()
+                refreshCoreAndBiosState()
                 val inRa = reqs.count { it.inRetroArch }
                 val dl = reqs.count { !it.inRetroArch && it.downloaded }
                 val summary = if (dl > 0) {
@@ -1416,25 +1500,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadSettingsExtras() {
-        // Load fast local data immediately so Required Cores and Logs never block on BIOS/network calls.
-        viewModelScope.launch {
-            runCatching { RommCoreRepository.listRequiredCores() }
-                .onSuccess { reqCores -> _state.update { it.copy(requiredCores = reqCores) } }
-                .onFailure { err -> RommCoreRepository.logMessage("listRequiredCores failed: ${err.message}") }
-        }
+        // Load fast local logs & configs plus unified single-pass Core+BIOS bundle.
         viewModelScope.launch {
             runCatching { RommCoreRepository.readLogs(100) }
                 .onSuccess { logs -> _state.update { it.copy(logsText = logs) } }
         }
         viewModelScope.launch {
-            runCatching { RommCoreRepository.buildBiosCatalogRaw() }
-                .onSuccess { bios -> _state.update { it.copy(biosEntries = bios) } }
-                .onFailure { err -> RommCoreRepository.logMessage("buildBiosCatalog failed: ${err.message}") }
-        }
-        viewModelScope.launch {
-            runCatching { RommCoreRepository.buildBiosOverview() }
-                .onSuccess { ov -> _state.update { it.copy(biosOverview = ov) } }
-                .onFailure { err -> RommCoreRepository.logMessage("buildBiosOverview failed: ${err.message}") }
+            refreshCoreAndBiosState()
         }
         refreshRetroArchConfigFiles()
     }

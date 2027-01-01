@@ -89,11 +89,17 @@ func (a *App) openDetail(romID int, push bool) {
 	coreList := a.mgr.AvailableCores(platDir)
 
 	lr, _ := a.store.GetLocalRom(rom.ID)
-	lr, localFiles, linked := a.dl.AutoLinkMatchingLocalRom(platDir, *rom, lr)
-	if linked && lr != nil {
-		rom.IsLocal = true
-		rom.LocalPath = lr.LocalPath
-		rom.RomStem = lr.RomStem
+	var localFiles []downloader.LocalRomFileInfo
+	if rom.IsLocal && lr != nil {
+		localFiles = a.dl.ListLocalRomFiles(platDir, *rom, lr)
+	} else {
+		var linked bool
+		lr, localFiles, linked = a.dl.AutoLinkMatchingLocalRom(platDir, *rom, lr)
+		if linked && lr != nil {
+			rom.IsLocal = true
+			rom.LocalPath = lr.LocalPath
+			rom.RomStem = lr.RomStem
+		}
 	}
 
 	var saveCnt, stateCnt int
@@ -328,8 +334,11 @@ func (a *App) renderDetail(c *gfx.Canvas) {
 	c.DrawTextClipped(tx, 101, twMax, fmt.Sprintf("Platform: %s (%s)  |  Size: %s  |  Core: %s", r.PlatformSlug, d.platDir, formatBytes(r.FSSizeBytes), d.core), 11, false, colMuted)
 
 	if r.IsLocal {
-		if d.syncStatus != nil {
-			ss := d.syncStatus
+		a.mu.Lock()
+		ss := d.syncStatus
+		checking := d.checking
+		a.mu.Unlock()
+		if ss != nil {
 			joinParts := func(parts ...string) string {
 				var out []string
 				for _, p := range parts {
@@ -382,7 +391,7 @@ func (a *App) renderDetail(c *gfx.Canvas) {
 			}
 		} else {
 			txt := fmt.Sprintf("Local Saves: %d   Local States: %d", d.saveCount, d.stateCnt)
-			if d.checking {
+			if checking {
 				txt += "   (checking server...)"
 			}
 			c.DrawTextClipped(tx, 128, twMax, txt, 12, true, colAccent)

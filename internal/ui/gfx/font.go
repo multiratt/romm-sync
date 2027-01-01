@@ -167,19 +167,53 @@ func (fb *FontBank) MeasureWidth(text string, size float64, bold bool) int {
 }
 
 func (fb *FontBank) Truncate(text string, size float64, bold bool, maxWidth int) string {
-	if maxWidth <= 0 || fb.MeasureWidth(text, size, bold) <= maxWidth {
+	if maxWidth <= 0 || text == "" {
+		return ""
+	}
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	ellipsis := "..."
+	var ellipsisW fixed.Int26_6
+	for _, r := range ellipsis {
+		face := fb.getFaceUnlocked(size, bold, false)
+		if face == nil {
+			continue
+		}
+		if adv, ok := face.GlyphAdvance(r); ok {
+			ellipsisW += adv
+		}
+	}
+	limit := fixed.I(maxWidth)
+	var total fixed.Int26_6
+	runes := []rune(text)
+	widths := make([]fixed.Int26_6, len(runes))
+	for i, r := range runes {
+		face := fb.getFaceUnlocked(size, bold, isThaiRune(r))
+		if face == nil {
+			continue
+		}
+		if adv, ok := face.GlyphAdvance(r); ok {
+			widths[i] = adv
+			total += adv
+		}
+	}
+	if total <= limit {
 		return text
 	}
-	runes := []rune(text)
-	ellipsis := "..."
-	for len(runes) > 0 {
-		cand := string(runes) + ellipsis
-		if fb.MeasureWidth(cand, size, bold) <= maxWidth {
-			return cand
-		}
-		runes = runes[:len(runes)-1]
+	budget := limit - ellipsisW
+	if budget <= 0 {
+		return ellipsis
 	}
-	return ellipsis
+	var acc fixed.Int26_6
+	cut := 0
+	for i, w := range widths {
+		if acc+w > budget {
+			break
+		}
+		acc += w
+		cut = i + 1
+	}
+	return string(runes[:cut]) + ellipsis
 }
 
 func (fb *FontBank) Wrap(text string, size float64, bold bool, maxWidth, maxLines int) []string {
@@ -192,24 +226,24 @@ func (fb *FontBank) Wrap(text string, size float64, bold bool, maxWidth, maxLine
 	}
 	var lines []string
 	cur := words[0]
-	for _, w := range words[1:] {
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if len(lines) == maxLines-1 {
+			rest := strings.Join(words[i-1:], " ")
+			lines = append(lines, fb.Truncate(rest, size, bold, maxWidth))
+			return lines
+		}
 		cand := cur + " " + w
 		if fb.MeasureWidth(cand, size, bold) <= maxWidth {
 			cur = cand
 		} else {
 			lines = append(lines, cur)
 			if len(lines) == maxLines-1 {
-				// Put remaining words truncated into last line
-				rest := w
-				idx := len(lines)
-				_ = idx
-				cur = rest
-			} else {
-				cur = w
+				rest := strings.Join(words[i:], " ")
+				lines = append(lines, fb.Truncate(rest, size, bold, maxWidth))
+				return lines
 			}
-		}
-		if len(lines) >= maxLines {
-			break
+			cur = w
 		}
 	}
 	if len(lines) < maxLines && cur != "" {

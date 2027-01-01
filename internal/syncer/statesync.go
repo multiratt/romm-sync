@@ -162,7 +162,7 @@ func bindServerState(e *StateEntry, rs romm.StateSchema, activeCore string, inst
 	e.ServerRaw = &rsCopy
 	e.ServerThumbURL = stateScreenshotURL(rs)
 	e.Compatibility = ClassifyCoreCompatibility(rs.CoreName(), activeCore, installedCores)
-	e.CompatBadge, e.CompatDetail = evaluateLabelCompat(rs.Labels, activeCore, "", rocknix.InstalledCoresDir)
+	e.CompatBadge, e.CompatDetail = evaluateLabelCompat(rs.Labels, activeCore, "", "")
 }
 
 func stateSlotOrder(sk string) int {
@@ -519,7 +519,7 @@ func pushState(ctx context.Context, client *romm.Client, st *store.Store, rom st
 		return err
 	}
 	if uploaded.ID > 0 {
-		info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+		info := rocknix.ReadCoreInfo("", core)
 		if labels := ComputeCompatLabelsWithOpts(cfg.Paths.BIOSDir, core, info.Version, rocknix.DetectRetroArchVersion(), cfg.DeviceName, cfg.ForceNoBIOS, info.Firmwares); len(labels) > 0 {
 			_ = client.UpdateStateLabels(ctx, uploaded.ID, labels)
 		}
@@ -682,7 +682,7 @@ func (m *Manager) BuildStateCatalogForRom(ctx context.Context, romID int, online
 		var labels []string
 		if e.HasServer && e.ServerRaw != nil {
 			labels = e.ServerRaw.Labels
-			e.CompatBadge, e.CompatDetail = evaluateLabelCompat(labels, core, m.cfg.BIOSDir, rocknix.InstalledCoresDir)
+			e.CompatBadge, e.CompatDetail = evaluateLabelCompat(labels, core, m.cfg.BIOSDir, "")
 		}
 		if e.Badge != BadgeConflict {
 			if lastErr, ok := queuedSlots[e.SlotKey]; ok {
@@ -738,7 +738,7 @@ func (m *Manager) UploadLocalState(ctx context.Context, romID int, entry StateEn
 	cfg := StateSyncConfig{
 		DeviceID:        m.cfg.DeviceID,
 		DeviceName:      m.cfg.DeviceName,
-		CoreVersion:     rocknix.ReadCoreVersion(rocknix.InstalledCoresDir, core),
+		CoreVersion:     rocknix.ReadCoreVersion("", core),
 		BackupKeepCount: m.cfg.BackupKeepCount,
 		ForceNoBIOS:     m.cfg.BIOSCompatMode == "hle" && rocknix.CoreSupportsHLE(core),
 		Paths:           m.Paths(),

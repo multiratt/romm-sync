@@ -217,7 +217,7 @@ func tagUploadedSaveLabels(ctx context.Context, client *romm.Client, saveID int,
 	if saveID <= 0 {
 		return
 	}
-	info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+	info := rocknix.ReadCoreInfo("", core)
 	if labels := ComputeCompatLabelsWithOpts(cfg.Paths.BIOSDir, core, info.Version, rocknix.DetectRetroArchVersion(), cfg.DeviceName, cfg.ForceNoBIOS, info.Firmwares); len(labels) > 0 {
 		_ = client.UpdateSaveLabels(ctx, saveID, labels)
 	}
@@ -458,7 +458,7 @@ func SyncSavesForRom(ctx context.Context, client *romm.Client, st *store.Store, 
 			completed++
 			res.Uploaded++
 			if saved.ID > 0 {
-				info := rocknix.ReadCoreInfo(rocknix.InstalledCoresDir, core)
+				info := rocknix.ReadCoreInfo("", core)
 				if labels := ComputeCompatLabelsWithOpts(cfg.Paths.BIOSDir, core, info.Version, rocknix.DetectRetroArchVersion(), cfg.DeviceName, cfg.ForceNoBIOS, info.Firmwares); len(labels) > 0 {
 					_ = client.UpdateSaveLabels(ctx, saved.ID, labels)
 				}
@@ -588,11 +588,21 @@ func SyncSavesForRom(ctx context.Context, client *romm.Client, st *store.Store, 
 
 	_ = client.CompleteSyncSession(ctx, neg.SessionID, completed, failed)
 
-	// Verify against /api/saves when negotiate performed no action so newer Browser
-	// (slot: null) or cross-device saves are never missed.
+	// Verify against /api/saves only when negotiate returned no operations at all
+	// (so newer Browser slot:null saves are still discovered), avoiding duplicate HTTP calls
+	// when negotiate already confirmed every save is identical no_op.
 	if completed == 0 && failed == 0 && len(res.Conflicts) == 0 && len(res.Errors) == 0 {
-		log.Printf("sync saves negotiate returned no action rom=%d; verifying via /api/saves", rom.ID)
-		return syncSavesFallback(ctx, client, st, rom, lr, slot, core, localSaves, cfg)
+		allIdenticalNoOp := len(neg.Operations) > 0
+		for _, op := range neg.Operations {
+			if op.Action != "no_op" || !strings.Contains(strings.ToLower(op.Reason), "identical") {
+				allIdenticalNoOp = false
+				break
+			}
+		}
+		if !allIdenticalNoOp {
+			log.Printf("sync saves negotiate returned no action rom=%d; verifying via /api/saves", rom.ID)
+			return syncSavesFallback(ctx, client, st, rom, lr, slot, core, localSaves, cfg)
+		}
 	}
 	return res
 }

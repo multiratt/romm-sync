@@ -179,6 +179,36 @@ func (c *Canvas) DrawWrappedText(x, y, maxWidth, maxLines int, text string, size
 	}
 }
 
+// ScaleImageFit returns a pre-scaled RGBA copy fitting inside (maxW, maxH) preserving aspect ratio.
+// If src already fits within (maxW, maxH), src is returned unchanged.
+func ScaleImageFit(src image.Image, maxW, maxH int) image.Image {
+	if src == nil || maxW <= 0 || maxH <= 0 {
+		return src
+	}
+	sb := src.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	if sw <= 0 || sh <= 0 || (sw <= maxW && sh <= maxH) {
+		return src
+	}
+	scaleW := float64(maxW) / float64(sw)
+	scaleH := float64(maxH) / float64(sh)
+	scale := scaleW
+	if scaleH < scale {
+		scale = scaleH
+	}
+	dw := int(float64(sw) * scale)
+	dh := int(float64(sh) * scale)
+	if dw < 1 {
+		dw = 1
+	}
+	if dh < 1 {
+		dh = 1
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, sb, draw.Src, nil)
+	return dst
+}
+
 func (c *Canvas) BlitImageFit(src image.Image, x, y, w, h int) {
 	if src == nil || w <= 0 || h <= 0 {
 		return
@@ -204,11 +234,16 @@ func (c *Canvas) BlitImageFit(src image.Image, x, y, w, h int) {
 	}
 	dx := x + (w-dw)/2
 	dy := y + (h-dh)/2
-	dst := image.Rect(dx, dy, dx+dw, dy+dh).Intersect(c.Img.Bounds())
-	if dst.Empty() {
+	dstRect := image.Rect(dx, dy, dx+dw, dy+dh)
+	if dstRect.Intersect(c.Img.Bounds()).Empty() {
 		return
 	}
-	xdraw.BiLinear.Scale(c.Img, image.Rect(dx, dy, dx+dw, dy+dh), src, sb, draw.Over, nil)
+	// Fast memcpy path when src is already the exact target size.
+	if sw == dw && sh == dh {
+		draw.Draw(c.Img, dstRect, src, sb.Min, draw.Over)
+		return
+	}
+	xdraw.BiLinear.Scale(c.Img, dstRect, src, sb, draw.Over, nil)
 }
 
 func LoadImage(path string) (image.Image, error) {

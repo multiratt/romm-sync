@@ -3,8 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"image"
 	"image/color"
 	"strings"
@@ -12,33 +10,37 @@ import (
 
 	"github.com/skip2/go-qrcode"
 	"romm-sync/internal/biosweb"
+	"romm-sync/internal/platform"
 	"romm-sync/internal/rocknix"
 	"romm-sync/internal/syncer"
 	"romm-sync/internal/ui/gfx"
 )
 
 type biosState struct {
-	tab         int // 0 = BIOS / Firmware, 1 = Cores & Emulator
-	biosEntries []syncer.BIOSEntry
-	coreEntries []syncer.CoreCompatEntry
-	biosCursor  int
-	biosScroll  int
-	coreCursor  int
-	coreScroll  int
-	loading     bool
-	statusMsg   string
-	menuOpen    bool
-	menuCursor  int
-	menuItems   []savePopupAction
-	confirmAct  string
-	confirmText string
-	confirmWarn bool
-	overview    *syncer.BIOSOverview
-	qrOpen      bool
-	qrSrv       *biosweb.Server
-	qrURL       string
-	qrImg       image.Image
-	qrStatus    string
+	tab          int // 0 = BIOS / Firmware, 1 = Cores & Emulator
+	biosEntries  []syncer.BIOSEntry
+	coreEntries  []syncer.CoreCompatEntry
+	biosCursor   int
+	biosScroll   int
+	coreCursor   int
+	coreScroll   int
+	loading      bool
+	statusMsg    string
+	menuOpen     bool
+	menuTitle    string
+	menuKind     string // "bios" | "core" | "core_all"
+	menuCursor   int
+	menuItems    []savePopupAction
+	confirmTitle string
+	confirmAct   string
+	confirmText  string
+	confirmWarn  bool
+	overview     *syncer.BIOSOverview
+	qrOpen       bool
+	qrSrv        *biosweb.Server
+	qrURL        string
+	qrImg        image.Image
+	qrStatus     string
 }
 
 func (a *App) openBIOSCompat() {
@@ -59,25 +61,24 @@ func (a *App) refreshBIOSCompat() {
 	go func() {
 		ctx := context.Background()
 		online := a.mgr.IsOnline()
-		biosList, err := a.mgr.BuildBIOSCatalog(ctx, online)
-		coreList, _ := a.mgr.BuildCoreCompatCatalog(ctx, online)
-		ov, _ := a.mgr.BuildBIOSOverview(ctx, rocknix.UserCoresDir, false, online)
+		coresDir := platform.DetectForApp(a.cfg.AppDir()).WritableCoresDir()
+		bundle, err := a.mgr.BuildBIOSCompatBundle(ctx, coresDir, false, online)
 		a.mu.Lock()
-		if a.bios == s {
-			s.biosEntries = biosList
-			s.coreEntries = coreList
-			s.overview = ov
+		if a.bios == s && bundle != nil {
+			s.biosEntries = bundle.BIOSEntries
+			s.coreEntries = bundle.CoreEntries
+			s.overview = bundle.Overview
 			s.loading = false
 			if err != nil {
 				s.statusMsg = "Offline / server err: showing local BIOS & cores"
 			} else {
 				s.statusMsg = ""
 			}
-			if s.biosCursor >= len(biosList) {
-				s.biosCursor = maxInt(0, len(biosList)-1)
+			if s.biosCursor >= len(bundle.BIOSEntries) {
+				s.biosCursor = maxInt(0, len(bundle.BIOSEntries)-1)
 			}
-			if s.coreCursor >= len(coreList) {
-				s.coreCursor = maxInt(0, len(coreList)-1)
+			if s.coreCursor >= len(bundle.CoreEntries) {
+				s.coreCursor = maxInt(0, len(bundle.CoreEntries)-1)
 			}
 			a.dirty = true
 		}
@@ -158,9 +159,11 @@ func (a *App) handleBIOSCompat(act Action) {
 		switch act {
 		case ActionBack:
 			s.confirmAct = ""
+			s.confirmTitle = ""
 		case ActionConfirm:
 			chosen := s.confirmAct
 			s.confirmAct = ""
+			s.confirmTitle = ""
 			switch chosen {
 			case "sync_all":
 				a.runSyncAllBIOS(true)
@@ -170,8 +173,14 @@ func (a *App) handleBIOSCompat(act Action) {
 				if len(s.coreEntries) > 0 {
 					a.runUpdateRocknixCore(s.coreEntries[s.coreCursor].Core)
 				}
+			case "rollback_core":
+				if len(s.coreEntries) > 0 {
+					a.runRollbackCore(s.coreEntries[s.coreCursor].Core)
+				}
+			case "update_missing_cores":
+				a.runUpdateAllRocknixCores(false)
 			case "update_all_cores":
-				a.runUpdateAllRocknixCores()
+				a.runUpdateAllRocknixCores(true)
 			default:
 				if len(s.biosEntries) > 0 {
 					a.execSingleBIOSAction(s.biosEntries[s.biosCursor], chosen)
@@ -193,19 +202,50 @@ func (a *App) handleBIOSCompat(act Action) {
 				s.menuCursor++
 			}
 		case ActionConfirm:
-			if len(s.menuItems) == 0 || len(s.biosEntries) == 0 {
+			if len(s.menuItems) == 0 {
 				s.menuOpen = false
 				return
 			}
 			chosen := s.menuItems[s.menuCursor].id
+			kind := s.menuKind
 			s.menuOpen = false
 			if chosen == "cancel" {
+				return
+			}
+			if kind == "core_all" {
+				switch chosen {
+				case "install_missing":
+					a.runUpdateAllRocknixCores(false)
+				case "reinstall_all":
+					a.runUpdateAllRocknixCores(true)
+				}
+				return
+			}
+			if kind == "core" && len(s.coreEntries) > 0 {
+				ce := s.coreEntries[s.coreCursor]
+				switch chosen {
+				case "reinstall_core":
+					a.promptCoreInstallOrReinstall(s, ce.Core)
+				case "rollback_core":
+					orig := ce.BackupOriginalPath
+					if orig == "" {
+						orig = "original location"
+					}
+					s.confirmTitle = "Confirm Core Rollback"
+					s.confirmAct = "rollback_core"
+					s.confirmText = fmt.Sprintf("Restore backed-up '%s' back to %s?", ce.Core, orig)
+					s.confirmWarn = false
+				}
+				return
+			}
+			if len(s.biosEntries) == 0 {
 				return
 			}
 			e := s.biosEntries[s.biosCursor]
 			switch chosen {
 			case "dl_bios":
 				if e.Status == syncer.BIOSDiff {
+					s.confirmTitle = "Confirm BIOS Action"
 					s.confirmAct = "dl_bios"
 					s.confirmText = fmt.Sprintf("Overwrite local '%s' (CRC %s) with server CRC %s? Local copy backed up in .backup/.", e.FileName, e.LocalCRC, e.ServerCRC)
 					s.confirmWarn = true
@@ -214,15 +254,18 @@ func (a *App) handleBIOSCompat(act Action) {
 				}
 			case "up_bios":
 				if e.Status == syncer.BIOSDiff {
+					s.confirmTitle = "Confirm BIOS Action"
 					s.confirmAct = "replace_srv"
 					s.confirmText = fmt.Sprintf("Replace server '%s' (CRC %s) with local CRC %s? Other devices will sync this copy.", e.FileName, e.ServerCRC, e.LocalCRC)
 					s.confirmWarn = true
 				} else {
+					s.confirmTitle = "Confirm BIOS Action"
 					s.confirmAct = "up_bios"
 					s.confirmText = fmt.Sprintf("Upload local '%s' (CRC %s) to RomM Firmware for platform '%s'?", e.FileName, e.LocalCRC, e.PlatformName)
 					s.confirmWarn = false
 				}
 			case "del_local":
+				s.confirmTitle = "Confirm BIOS Action"
 				s.confirmAct = "del_local"
 				s.confirmText = fmt.Sprintf("Backup and DELETE local BIOS '%s' from device? (RomM server copy untouched.)", e.FileName)
 				s.confirmWarn = true
@@ -276,24 +319,57 @@ func (a *App) handleBIOSCompat(act Action) {
 		}
 	case ActionConfirm:
 		if s.tab == 0 && len(s.biosEntries) > 0 {
+			s.menuTitle = "BIOS Actions"
+			s.menuKind = "bios"
 			s.menuItems = buildBIOSActions(s.biosEntries[s.biosCursor])
 			s.menuCursor = 0
 			s.menuOpen = true
 		} else if s.tab == 1 && len(s.coreEntries) > 0 {
-			cn := s.coreEntries[s.coreCursor].Core
-			s.confirmAct = "update_core"
-			if _, err := os.Stat(filepath.Join(rocknix.InstalledCoresDir, cn+"_libretro.so")); err == nil {
-				s.confirmText = fmt.Sprintf("'%s' is already bundled in /tmp/cores (OS Mali/GLES). Generic Buildbot cores may fail on GL. Download anyway?", cn)
-				s.confirmWarn = true
-			} else {
-				s.confirmText = fmt.Sprintf("Download latest '%s' (linux/aarch64) from Libretro Buildbot into /storage/.config/retroarch/cores/?", cn)
-				s.confirmWarn = false
+			ce := s.coreEntries[s.coreCursor]
+			if ce.HasBackup {
+				rbLbl := "Rollback Core"
+				if ce.BackupOriginalPath != "" {
+					rbLbl = "Rollback -> " + ce.BackupOriginalPath
+				}
+				s.menuTitle = "Core Actions: " + ce.Core
+				s.menuKind = "core"
+				s.menuItems = []savePopupAction{
+					{id: "reinstall_core", label: "Reinstall Core (Backup First)", warn: ce.HasOSBundled},
+					{id: "rollback_core", label: rbLbl},
+					{id: "cancel", label: "Cancel"},
+				}
+				s.menuCursor = 0
+				s.menuOpen = true
+				return
 			}
+			a.promptCoreInstallOrReinstall(s, ce.Core)
 		}
 	case ActionX:
 		if s.tab == 1 {
-			s.confirmAct = "update_all_cores"
-			s.confirmText = "Download All Cores from Libretro Buildbot (linux/aarch64)?"
+			missing, existing := 0, 0
+			for _, ce := range s.coreEntries {
+				if ce.Detected {
+					existing++
+				} else {
+					missing++
+				}
+			}
+			if existing > 0 {
+				s.menuTitle = fmt.Sprintf("Install / Reinstall Cores (%d exist)", existing)
+				s.menuKind = "core_all"
+				s.menuItems = []savePopupAction{
+					{id: "install_missing", label: fmt.Sprintf("Install Missing Only (%d) [Recommended]", missing)},
+					{id: "reinstall_all", label: fmt.Sprintf("Backup & Reinstall All (%d)", len(s.coreEntries)), warn: true},
+					{id: "cancel", label: "Cancel"},
+				}
+				s.menuCursor = 0
+				s.menuOpen = true
+				return
+			}
+			prof := platform.DetectForApp(a.cfg.AppDir())
+			s.confirmTitle = "Install All Missing Cores"
+			s.confirmAct = "update_missing_cores"
+			s.confirmText = fmt.Sprintf("Install all missing cores (%s) from Libretro Buildbot into %s?", prof.BuildbotTarget(), prof.WritableCoresDir())
 			s.confirmWarn = false
 			return
 		}
@@ -311,12 +387,36 @@ func (a *App) handleBIOSCompat(act Action) {
 			a.showToast("All BIOS already synced / no known local BIOS", colSuccess, 2*time.Second)
 			return
 		}
+		s.confirmTitle = "Confirm BIOS Sync"
 		s.confirmAct = "sync_all"
 		s.confirmText = fmt.Sprintf("Sync BIOS (%s): download %d from server, upload/replace %d to server? (Local files backed up.)", a.cfg.BIOSSyncMode, dlCnt, upCnt)
 		s.confirmWarn = false
 	case ActionY:
 		a.startBIOSWebUpload(s)
 	}
+}
+
+func (a *App) promptCoreInstallOrReinstall(s *biosState, coreName string) {
+	prof := platform.DetectForApp(a.cfg.AppDir())
+	insp := a.mgr.InspectCore(coreName)
+	s.confirmAct = "update_core"
+	if insp.Detected {
+		locs := make([]string, 0, len(insp.Matches))
+		for _, mt := range insp.Matches {
+			locs = append(locs, fmt.Sprintf("%s [%s]", mt.Path, mt.Label))
+		}
+		s.confirmTitle = "Warning: Core Already Exists"
+		if insp.HasOSBundled {
+			s.confirmText = fmt.Sprintf("Detected '%s' at: %s. OS-bundled Mali/GLES cores may break if replaced by Buildbot. Existing core will be backed up for Rollback. Reinstall?", coreName, strings.Join(locs, ", "))
+		} else {
+			s.confirmText = fmt.Sprintf("Detected '%s' at: %s. Existing core will be backed up from its original location so you can Rollback anytime. Reinstall?", coreName, strings.Join(locs, ", "))
+		}
+		s.confirmWarn = true
+		return
+	}
+	s.confirmTitle = "Confirm Core Install"
+	s.confirmText = fmt.Sprintf("Install '%s' (%s) from Libretro Buildbot into %s?", coreName, prof.BuildbotTarget(), insp.TargetInstallDir)
+	s.confirmWarn = false
 }
 
 func (a *App) execSingleBIOSAction(entry syncer.BIOSEntry, action string) {
@@ -423,31 +523,57 @@ func (a *App) runUploadLocalBIOS() {
 }
 
 func (a *App) runUpdateRocknixCore(coreName string) {
-	a.runTask("Update Core", coreName, func(progress func(string, float64)) {
+	a.runTask("Install / Reinstall Core", coreName, func(progress func(string, float64)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		progress("Downloading "+coreName+" from Libretro Buildbot...", -1)
-		if _, err := a.mgr.UpdateRocknixCore(ctx, coreName); err != nil {
-			a.showToast("Core update failed: "+err.Error(), colDanger, 4*time.Second)
+		insp, err := a.mgr.InstallCoreWithBackup(ctx, coreName, "")
+		if err != nil {
+			a.showToast("Core install failed: "+err.Error(), colDanger, 4*time.Second)
 			return
 		}
 		a.refreshBIOSCompat()
-		a.showToast("Updated core: "+coreName, colSuccess, 3*time.Second)
+		if insp != nil && insp.Backup != nil {
+			a.showToast("Reinstalled "+coreName+" (backup saved)", colSuccess, 3*time.Second)
+		} else {
+			a.showToast("Installed core: "+coreName, colSuccess, 3*time.Second)
+		}
 	})
 }
 
-func (a *App) runUpdateAllRocknixCores() {
-	a.runTask("Update All Cores", "Connecting to Libretro Buildbot...", func(progress func(string, float64)) {
+func (a *App) runRollbackCore(coreName string) {
+	a.runTask("Rollback Core", coreName, func(progress func(string, float64)) {
+		progress("Restoring "+coreName+" to original location...", -1)
+		insp, err := a.mgr.RollbackCore(coreName)
+		if err != nil {
+			a.showToast("Rollback failed: "+err.Error(), colDanger, 4*time.Second)
+			return
+		}
+		a.refreshBIOSCompat()
+		msg := "Rolled back " + coreName
+		if insp != nil && insp.ActivePath != "" {
+			msg += " -> " + insp.ActivePath
+		}
+		a.showToast(msg, colSuccess, 3*time.Second)
+	})
+}
+
+func (a *App) runUpdateAllRocknixCores(reinstallExisting bool) {
+	title := "Install Missing Cores"
+	if reinstallExisting {
+		title = "Backup & Reinstall All Cores"
+	}
+	a.runTask(title, "Connecting to Libretro Buildbot...", func(progress func(string, float64)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		updated, errs := a.mgr.UpdateAllRocknixCores(ctx, func(msg string) {
+		updated, skipped, errs := a.mgr.UpdateAllCoresWithOpts(ctx, reinstallExisting, func(msg string) {
 			progress(msg, -1)
 		})
 		a.refreshBIOSCompat()
 		if len(errs) > 0 {
-			a.showToast(fmt.Sprintf("Cores updated: %d, err: %s", updated, errs[0]), colWarn, 4*time.Second)
+			a.showToast(fmt.Sprintf("Cores updated: %d (skip %d), err: %s", updated, skipped, errs[0]), colWarn, 4*time.Second)
 		} else {
-			a.showToast(fmt.Sprintf("Updated %d core(s) from Buildbot", updated), colSuccess, 3*time.Second)
+			a.showToast(fmt.Sprintf("Updated %d core(s), skipped %d", updated, skipped), colSuccess, 3*time.Second)
 		}
 	})
 }
@@ -510,14 +636,18 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 
 	if s.menuOpen {
 		c.FillRect(0, 0, c.W, c.H, colOverlay)
-		mw := minInt(360, c.W-56)
+		mw := minInt(440, c.W-40)
 		ih := 34
 		mh := 42 + len(s.menuItems)*(ih+4) + 12
 		mx := (c.W - mw) / 2
 		my := (c.H - mh) / 2
 		c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
 		c.StrokeRoundRect(mx, my, mw, mh, 12, colAccent)
-		c.DrawTextClipped(mx+18, my+26, mw-36, "BIOS Actions", 15, true, colAccent)
+		mTitle := s.menuTitle
+		if mTitle == "" {
+			mTitle = "BIOS Actions"
+		}
+		c.DrawTextClipped(mx+18, my+26, mw-36, mTitle, 14.5, true, colAccent)
 		for i, it := range s.menuItems {
 			y := my + 38 + i*(ih+4)
 			bg := colCard
@@ -536,14 +666,14 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 			if it.warn {
 				tc = colDanger
 			}
-			c.DrawTextClipped(mx+26, y+22, mw-52, it.label, 12.5, true, tc)
+			c.DrawTextClipped(mx+26, y+22, mw-52, it.label, 12, true, tc)
 		}
 	}
 
 	if s.confirmAct != "" {
 		c.FillRect(0, 0, c.W, c.H, colOverlay)
-		mw := minInt(480, c.W-40)
-		mh := 148
+		mw := minInt(500, c.W-36)
+		mh := 162
 		mx := (c.W - mw) / 2
 		my := (c.H - mh) / 2
 		accent := colAccent
@@ -552,9 +682,21 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 		}
 		c.FillRoundRect(mx, my, mw, mh, 12, colPanel)
 		c.StrokeRoundRect(mx, my, mw, mh, 12, accent)
-		c.DrawTextClipped(mx+20, my+32, mw-40, "Confirm BIOS Action", 16, true, accent)
-		c.DrawWrappedText(mx+20, my+58, mw-40, 3, s.confirmText, 12, false, colText)
-		c.DrawTextClipped(mx+20, my+128, mw-40, "A: Confirm    B: Cancel", 12, true, colAccent)
+		cTitle := s.confirmTitle
+		if cTitle == "" {
+			cTitle = "Confirm BIOS Action"
+		}
+		c.DrawTextClipped(mx+20, my+30, mw-40, cTitle, 15.5, true, accent)
+		c.DrawWrappedText(mx+20, my+54, mw-40, 4, s.confirmText, 11, false, colText)
+		btnHint := "A: Confirm    B: Cancel"
+		if s.confirmAct == "update_core" && s.confirmWarn {
+			btnHint = "A: Backup & Reinstall    B: Cancel"
+		} else if s.confirmAct == "update_core" {
+			btnHint = "A: Install    B: Cancel"
+		} else if s.confirmAct == "rollback_core" {
+			btnHint = "A: Rollback    B: Cancel"
+		}
+		c.DrawTextClipped(mx+20, my+mh-18, mw-40, btnHint, 12, true, accent)
 	}
 
 	if s.qrOpen {
@@ -562,7 +704,16 @@ func (a *App) renderBIOSCompat(c *gfx.Canvas) {
 	}
 	footer := "L1/R1: Tab  A: Actions  X: Sync BIOS  Y: QR Upload  B: Back"
 	if s.tab == 1 {
-		footer = "A: Update Core  X: Download All Cores  Y: QR Upload  B: Back"
+		actionLbl := "Install Core"
+		if len(s.coreEntries) > 0 {
+			ce := s.coreEntries[s.coreCursor]
+			if ce.HasBackup {
+				actionLbl = "Reinstall / Rollback"
+			} else if ce.Detected {
+				actionLbl = "Reinstall Core"
+			}
+		}
+		footer = "A: " + actionLbl + "  X: Install/Reinstall All  Y: QR Upload  B: Back"
 	}
 	a.drawFooter(footer)
 }
@@ -737,8 +888,23 @@ func (a *App) renderCoresTab(c *gfx.Canvas, top int) {
 	c.DrawTextClipped(rx+14, y, rightW-28, fmt.Sprintf("RA Loc: %s  Srv: %s", nonEmptyOrDash(e.LocalRAVersion), nonEmptyOrDash(e.ServerRAVersion)), 10, false, colMuted)
 	y += 20
 	c.DrawTextClipped(rx+14, y, rightW-28, "BIOS: "+string(e.BIOSStatus)+" ("+e.BIOSDetail+")", 10.5, false, colAccent)
-	y += 24
-	c.DrawWrappedText(rx+14, y, rightW-28, 3, "Press A to update this core or X to update all from Libretro Buildbot (linux/aarch64).", 9.5, false, colMuted)
+	y += 18
+	if len(e.DetectedPaths) > 0 {
+		c.DrawWrappedText(rx+14, y, rightW-28, 2, "Found: "+strings.Join(e.DetectedPaths, ", "), 9.5, false, colText)
+		y += 28
+	}
+	if e.HasBackup {
+		c.DrawWrappedText(rx+14, y, rightW-28, 2, "Backup: "+nonEmptyOrDash(e.BackupOriginalPath), 9.5, true, colWarn)
+		y += 26
+	}
+	prof := platform.DetectForApp(a.cfg.AppDir())
+	hint := "Press A to Install (" + prof.BuildbotTarget() + ")."
+	if e.HasBackup {
+		hint = "Press A to Reinstall or Rollback to original location."
+	} else if e.Detected {
+		hint = "Press A to Reinstall (existing core will be backed up)."
+	}
+	c.DrawWrappedText(rx+14, y, rightW-28, 2, hint, 9.5, false, colMuted)
 }
 
 func nonEmptyOrDash(s string) string {
@@ -750,7 +916,7 @@ func nonEmptyOrDash(s string) string {
 
 func (a *App) startBIOSWebUpload(s *biosState) {
 	a.stopBIOSWebUpload(s)
-	srv, err := biosweb.Start(a.mgr, rocknix.UserCoresDir, func(res syncer.BIOSImportResult) {
+	srv, err := biosweb.Start(a.mgr, platform.DetectForApp(a.cfg.AppDir()).WritableCoresDir(), func(res syncer.BIOSImportResult) {
 		a.mu.Lock()
 		if a.bios == s {
 			status := "Saved " + res.FileName

@@ -47,6 +47,7 @@ import com.rommsync.app.ui.components.platformVisual
 import com.rommsync.app.ui.theme.RommColors
 
 private data class HomeTile(
+    val key: String,
     val title: String,
     val subtitle: String,
     val icon: ImageVector? = null,
@@ -71,17 +72,21 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPlatform: (PlatformDTO) -> Unit,
 ) {
-    val tiles = buildList {
-        add(HomeTile("Recent Play", "$recentCount game(s)", icon = ImageVector.vectorResource(R.drawable.ic_history), tint = RommColors.BadgeOther, onClick = onOpenRecent))
-        add(HomeTile("Search ROMs", "All platforms", icon = Icons.Default.Search, tint = RommColors.Primary, onClick = onOpenSearch))
-        platforms.forEach { p ->
-            val romWord = if (p.romCount == 1) "1 ROM" else "${p.romCount} ROMs"
-            val sub = if (p.downloadedCount > 0) "$romWord · ${p.downloadedCount} local" else romWord
-            val (abbr, color) = platformVisual(p)
-            add(HomeTile(p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
+    val recentIcon = ImageVector.vectorResource(R.drawable.ic_history)
+    val downloadIcon = ImageVector.vectorResource(R.drawable.ic_download_done)
+    val tiles = androidx.compose.runtime.remember(platforms, recentCount, downloadedCount, recentIcon, downloadIcon) {
+        buildList {
+            add(HomeTile("__recent", "Recent Play", "$recentCount game(s)", icon = recentIcon, tint = RommColors.BadgeOther, onClick = onOpenRecent))
+            add(HomeTile("__search", "Search ROMs", "All platforms", icon = Icons.Default.Search, tint = RommColors.Primary, onClick = onOpenSearch))
+            platforms.forEach { p ->
+                val romWord = if (p.romCount == 1) "1 ROM" else "${p.romCount} ROMs"
+                val sub = if (p.downloadedCount > 0) "$romWord · ${p.downloadedCount} local" else romWord
+                val (abbr, color) = platformVisual(p)
+                add(HomeTile("plat_${p.id}", p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
+            }
+            add(HomeTile("__downloads", "Downloads", "$downloadedCount local", icon = downloadIcon, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
+            add(HomeTile("__settings", "Settings", "Sync, BIOS & App", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
         }
-        add(HomeTile("Downloads", "$downloadedCount local", icon = ImageVector.vectorResource(R.drawable.ic_download_done), tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
-        add(HomeTile("Settings", "Sync, BIOS & App", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
     }
 
     if (homeLayout == "list") {
@@ -90,7 +95,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(tiles) { tile ->
+            items(tiles, key = { it.key }) { tile ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -122,7 +127,7 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(tiles) { tile ->
+            items(tiles, key = { it.key }) { tile ->
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	DefaultLinuxAArch64BuildbotURL = "https://buildbot.libretro.com/nightly/linux/aarch64/latest"
-	DefaultAndroidArm64BuildbotURL = "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a"
-	DefaultCoreInfoBaseURL         = "https://raw.githubusercontent.com/libretro/libretro-core-info/master"
+	DefaultLinuxAArch64BuildbotURL  = "https://buildbot.libretro.com/nightly/linux/aarch64/latest"
+	DefaultLinuxArmhfBuildbotURL    = "https://buildbot.libretro.com/nightly/linux/armhf/latest"
+	DefaultAndroidArm64BuildbotURL  = "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a"
+	DefaultAndroidArmeabiBuildbotURL = "https://buildbot.libretro.com/nightly/android/latest/armeabi-v7a"
+	DefaultCoreInfoBaseURL          = "https://raw.githubusercontent.com/libretro/libretro-core-info/master"
 )
 
 // CoreDisplayNames maps libretro core short names to official RetroArch Online Updater labels.
@@ -101,8 +103,40 @@ func LinuxCoreFileName(core string) string {
 	return c + "_libretro.so"
 }
 
+// ValidateELFForTarget verifies that an ELF binary matches the expected CPU architecture.
+// Non-ELF payloads are rejected when requireELF is true (e.g. real Buildbot downloads).
+func ValidateELFForTarget(data []byte, target string, requireELF bool) error {
+	isELF := len(data) >= 4 && data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F'
+	if !isELF {
+		if requireELF {
+			return fmt.Errorf("downloaded core is not a valid ELF shared library for %s", target)
+		}
+		return nil
+	}
+	if len(data) < 20 {
+		return fmt.Errorf("downloaded core ELF header truncated for %s", target)
+	}
+	class := data[4]
+	endian := data[5]
+	machine := uint16(data[18]) | uint16(data[19])<<8
+	if endian != 1 {
+		return fmt.Errorf("unsupported ELF endianness %d for %s", endian, target)
+	}
+	switch target {
+	case "linux_aarch64", "android_arm64":
+		if class != 2 || machine != 0x00B7 {
+			return fmt.Errorf("core architecture mismatch: expected ELF64 AArch64 for %s (got class=%d machine=0x%x)", target, class, machine)
+		}
+	case "linux_armhf", "android_armv7":
+		if class != 1 || machine != 0x0028 {
+			return fmt.Errorf("core architecture mismatch: expected ELF32 ARM for %s (got class=%d machine=0x%x)", target, class, machine)
+		}
+	}
+	return nil
+}
+
 // DownloadLibretroCore downloads and extracts a libretro core from Buildbot (or custom baseURL)
-// into destDir atomically. target must be "linux_aarch64" or "android_arm64".
+// into destDir atomically. target must be "linux_aarch64", "linux_armhf", "android_arm64", or "android_armv7".
 func DownloadLibretroCore(ctx context.Context, baseURL, target, coreName, destDir string) (string, error) {
 	canonical := CanonicalCoreName(coreName)
 	if canonical == "" {
@@ -118,9 +152,21 @@ func DownloadLibretroCore(ctx context.Context, baseURL, target, coreName, destDi
 		}
 		soName = LinuxCoreFileName(canonical)
 		perm = 0o755
+	case "linux_armhf":
+		if useDefaultBase {
+			baseURL = DefaultLinuxArmhfBuildbotURL
+		}
+		soName = LinuxCoreFileName(canonical)
+		perm = 0o755
 	case "android_arm64":
 		if useDefaultBase {
 			baseURL = DefaultAndroidArm64BuildbotURL
+		}
+		soName = AndroidCoreFileName(canonical)
+		perm = 0o644
+	case "android_armv7":
+		if useDefaultBase {
+			baseURL = DefaultAndroidArmeabiBuildbotURL
 		}
 		soName = AndroidCoreFileName(canonical)
 		perm = 0o644
@@ -187,7 +233,22 @@ func DownloadLibretroCore(ctx context.Context, baseURL, target, coreName, destDi
 	if err != nil {
 		return "", err
 	}
+	var hdr [20]byte
+	hn, _ := io.ReadFull(rc, hdr[:])
+	if hn > 0 {
+		if vErr := ValidateELFForTarget(hdr[:hn], target, useDefaultBase); vErr != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpOut)
+			return "", vErr
+		}
+		if _, wErr := out.Write(hdr[:hn]); wErr != nil {
+			_ = out.Close()
+			_ = os.Remove(tmpOut)
+			return "", wErr
+		}
+	}
 	n, err := io.Copy(out, rc)
+	n += int64(hn)
 	_ = out.Sync()
 	closeErr := out.Close()
 	if err != nil || closeErr != nil {
@@ -207,9 +268,9 @@ func DownloadLibretroCore(ctx context.Context, baseURL, target, coreName, destDi
 	}
 
 	// Best-effort fetch .info metadata for Linux & Android cores when using live Buildbot so version display stays accurate.
-	if (target == "linux_aarch64" || target == "android_arm64") && useDefaultBase {
+	if useDefaultBase {
 		_ = FetchCoreInfoMetadata(ctx, canonical, destDir)
-		if target == "android_arm64" {
+		if target == "android_arm64" || target == "android_armv7" {
 			_ = FetchAndroidCoreInfoMetadata(ctx, canonical, destDir)
 		}
 	}

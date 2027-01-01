@@ -129,7 +129,8 @@ fun SettingsScreen(
     onSyncRequiredCores: () -> Unit,
     onOpenRetroArch: () -> Unit,
     onDownloadAndroidCore: (String) -> Unit,
-    onDownloadAllAndroidCores: () -> Unit,
+    onRollbackAndroidCore: (String) -> Unit,
+    onDownloadAllAndroidCores: (Boolean) -> Unit,
     onSmartSyncAllBios: () -> Unit,
     onSyncSingleBios: (String) -> Unit,
     onUploadSingleBios: (String) -> Unit,
@@ -211,7 +212,9 @@ fun SettingsScreen(
     var biosSubDir by remember { mutableStateOf("") }
     var showCoresBiosHelp by remember { mutableStateOf(false) }
     var expandedEmulatorCores by remember { mutableStateOf(setOf<String>()) }
-    var pendingRedownloadCore by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingRedownloadCore by remember { mutableStateOf<EmulatorReadinessDTO?>(null) }
+    var pendingRollbackCore by remember { mutableStateOf<EmulatorReadinessDTO?>(null) }
+    var showBatchCoreDialog by remember { mutableStateOf(false) }
     val biosPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             onImportBiosUri(uri, pendingBiosUploadPlatformId, biosSubDir, biosUploadToServer, biosAllowOverwrite, biosAllowCustom)
@@ -433,17 +436,85 @@ fun SettingsScreen(
             onDismiss = { showDeleteProfileConfirm = false },
         )
     }
-    pendingRedownloadCore?.let { (coreName, soName) ->
+    pendingRedownloadCore?.let { emu ->
+        val soName = emu.soFileName.ifBlank { emu.coreName }
+        val locations = emu.detectedPaths.ifEmpty {
+            listOfNotNull(emu.activePath.takeIf { it.isNotBlank() }, emu.downloadedPath.takeIf { it.isNotBlank() })
+        }
+        val locBlock = if (locations.isNotEmpty()) {
+            locations.joinToString("\n") { "• $it" }
+        } else {
+            "• Detected on this device"
+        }
+        val extraNote = buildString {
+            if (emu.hasOsBundled) {
+                append("\nNote: An OS-bundled core was detected. It will be left untouched; RomM-Sync backs up any existing user copy and writes the updated core to its writable location.")
+            } else {
+                append("\nThe existing core will be backed up first so you can Rollback to its exact original location.")
+            }
+            append("\nAfter downloading on Android, load/install it via RetroArch → Load Core → Install or Restore a Core.")
+        }
         ConfirmDialog(
-            title = "Re-download Core?",
-            message = "Download the latest '$soName' from Libretro Buildbot into RomM-Sync/cores/?",
-            confirmText = "Re-download",
+            title = "Core Already Installed — Reinstall?",
+            message = "Existing '$soName' found at:\n$locBlock$extraNote",
+            confirmText = "Backup & Reinstall",
             destructive = false,
             onConfirm = {
                 pendingRedownloadCore = null
-                onDownloadAndroidCore(coreName)
+                onDownloadAndroidCore(emu.coreName)
             },
             onDismiss = { pendingRedownloadCore = null },
+        )
+    }
+    pendingRollbackCore?.let { emu ->
+        val orig = emu.backupOriginalPath.ifBlank { "its original location" }
+        val whenStr = if (emu.backupCreatedAt.isNotBlank()) "\nBackup created: ${emu.backupCreatedAt}" else ""
+        ConfirmDialog(
+            title = "Rollback Core?",
+            message = "Restore '${emu.displayName.ifBlank { emu.coreName }}' back to:\n• $orig$whenStr",
+            confirmText = "Rollback",
+            destructive = false,
+            onConfirm = {
+                pendingRollbackCore = null
+                onRollbackAndroidCore(emu.coreName)
+            },
+            onDismiss = { pendingRollbackCore = null },
+        )
+    }
+    if (showBatchCoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatchCoreDialog = false },
+            containerColor = RommColors.Surface,
+            title = { Text("Install / Reinstall Cores", color = RommColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Choose whether to download only missing cores or back up and reinstall all required cores.",
+                        color = RommColors.TextMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = {
+                            showBatchCoreDialog = false
+                            onDownloadAllAndroidCores(false)
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    ) { Text("Install Missing Only", maxLines = 1, softWrap = false) }
+                    OutlinedButton(
+                        onClick = {
+                            showBatchCoreDialog = false
+                            onDownloadAllAndroidCores(true)
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    ) { Text("Backup & Reinstall All", maxLines = 1, softWrap = false) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showBatchCoreDialog = false }) {
+                    Text("Cancel", color = RommColors.TextMuted)
+                }
+            },
         )
     }
     if (showLogout) {
@@ -782,11 +853,11 @@ fun SettingsScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
-                                        onClick = onDownloadAllAndroidCores,
+                                        onClick = { showBatchCoreDialog = true },
                                         enabled = requiredCores.isNotEmpty() || biosOverview.emulators.isNotEmpty(),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier.weight(1f).heightIn(min = 38.dp),
-                                    ) { Text("Download All Cores", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
+                                    ) { Text("Manage All Cores", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }
                                     if (selectedRetroArchPkg.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = onOpenRetroArch,
@@ -882,46 +953,90 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(top = 2.dp),
                                         )
+                                        val coreDetected = emu.detected || emu.inRetroArch || emu.downloaded
                                         val coreLabel = when {
                                             emu.inRetroArch -> "READY"
                                             emu.downloaded -> "DOWNLOADED"
+                                            emu.detected -> "DETECTED"
                                             else -> "MISSING"
                                         }
                                         val soTitle = emu.soFileName.ifBlank { emu.coreName }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .background(RommColors.Background.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        soTitle,
+                                                        color = RommColors.TextPrimary,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (emu.localVersion.isNotBlank()) {
+                                                        Text(
+                                                            "Version: ${emu.localVersion}",
+                                                            color = RommColors.TextMuted,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                        )
+                                                    }
+                                                }
+                                                SyncBadgePill(coreLabel)
+                                            }
+                                            if (emu.detectedPaths.isNotEmpty()) {
                                                 Text(
-                                                    soTitle,
-                                                    color = RommColors.TextPrimary,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1,
+                                                    "Found: ${emu.detectedPaths.joinToString(" | ")}",
+                                                    color = RommColors.TextMuted,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
-                                                if (emu.localVersion.isNotBlank()) {
-                                                    Text(
-                                                        "Version: ${emu.localVersion}",
-                                                        color = RommColors.TextMuted,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                    )
+                                            }
+                                            if (emu.hasBackup && emu.backupOriginalPath.isNotBlank()) {
+                                                Text(
+                                                    "Backup: ${emu.backupOriginalPath}" + if (emu.backupCreatedAt.isNotBlank()) " (${emu.backupCreatedAt})" else "",
+                                                    color = RommColors.Primary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (coreDetected) {
+                                                            pendingRedownloadCore = emu
+                                                        } else {
+                                                            onDownloadAndroidCore(emu.coreName)
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(30.dp),
+                                                ) {
+                                                    Text(if (coreDetected) "Reinstall" else "Install", fontSize = 11.sp, maxLines = 1)
+                                                }
+                                                if (emu.hasBackup) {
+                                                    OutlinedButton(
+                                                        onClick = { pendingRollbackCore = emu },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(30.dp),
+                                                    ) {
+                                                        Text("Rollback", fontSize = 11.sp, maxLines = 1)
+                                                    }
                                                 }
                                             }
-                                            SyncBadgePill(
-                                                coreLabel,
-                                                modifier = Modifier.clickable {
-                                                    if (emu.inRetroArch || emu.downloaded) {
-                                                        pendingRedownloadCore = emu.coreName to soTitle
-                                                    } else {
-                                                        onDownloadAndroidCore(emu.coreName)
-                                                    }
-                                                },
-                                            )
                                         }
 
                                         if (emu.biosEntries.isNotEmpty()) {

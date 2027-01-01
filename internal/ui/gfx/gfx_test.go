@@ -60,4 +60,36 @@ func TestDrawConsoleIcons(t *testing.T) {
 		}
 		_ = ConsoleAccentColor(s)
 	}
+	// Exercise cached icon path.
+	c2 := NewCanvas(64, 64, nil)
+	c2.Clear(bg)
+	DrawConsoleIcon(c2, "gba", 8, 8, 48)
+	ResetConsoleIconCache()
+}
+
+func TestFontWrapAndTruncate(t *testing.T) {
+	fonts, err := LoadEmbeddedFonts()
+	if err != nil {
+		t.Fatalf("LoadEmbeddedFonts: %v", err)
+	}
+	lines := fonts.Wrap("one two three four five six seven eight", 14, false, 120, 2)
+	if len(lines) == 0 || len(lines) > 2 {
+		t.Fatalf("unexpected wrapped lines: %#v", lines)
+	}
+	if len(lines) == 2 && lines[1] == "" {
+		t.Fatalf("second wrapped line must not be empty: %#v", lines)
+	}
+	// Wrap with ample maxLines should preserve all words including the final word.
+	all := fonts.Wrap("alpha beta gamma delta epsilon", 14, false, 60, 6)
+	if len(all) < 2 || all[len(all)-1] != "epsilon" {
+		t.Fatalf("expected trailing word preserved, got %#v", all)
+	}
+	// Wrap with maxLines <= 0 returns nil.
+	if got := fonts.Wrap("alpha beta", 14, false, 60, 0); got != nil {
+		t.Fatalf("expected nil for maxLines=0, got %#v", got)
+	}
+	tr := fonts.Truncate("Super Long Nintendo Game Boy Advance Title", 14, false, 90)
+	if tr == "" || len(tr) >= len("Super Long Nintendo Game Boy Advance Title") || tr[len(tr)-3:] != "..." {
+		t.Fatalf("expected truncated string ending with ..., got %q", tr)
+	}
 }

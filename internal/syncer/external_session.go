@@ -562,6 +562,22 @@ func (m *Manager) PrepareExternalLaunch(ctx context.Context, req LaunchRequest, 
 		}
 	}
 
+	// Pre-launch GB/GBC state-size heuristic: run BEFORE writing configs, overrides,
+	// or mirroring saves/states so everything lands under the effective core folder (mGBA).
+	if stagedAuto != "" && req.CoreOverride == "" &&
+		(req.LoadState == nil || strings.TrimSpace(req.LoadState.ServerCore) == "") &&
+		(lr.PlatformDir == "gb" || lr.PlatformDir == "gbc") &&
+		strings.EqualFold(core, "gambatte") {
+		if sfi, sErr := os.Stat(stagedAuto); sErr == nil && sfi.Size() > 150000 {
+			log.Printf("PrepareExternalLaunch: GB/GBC state size %d > 150KB with no server core; auto-switching gambatte -> mgba", sfi.Size())
+			core = "mgba"
+			spec.CoreName = core
+			spec.CoreLibretroFile = AndroidCoreLibretroFile(core)
+			spec.SwitchedCoreFrom = "gambatte"
+			spec.SwitchedCoreTo = "mgba"
+		}
+	}
+
 	raOpts := m.getAndroidRetroArchOptions()
 	if manageConfig {
 		// Write to shared storage (never app-private AppDir) so RetroArch can read it.
@@ -668,20 +684,6 @@ func (m *Manager) PrepareExternalLaunch(ctx context.Context, req LaunchRequest, 
 	}
 	if stagedAuto != "" {
 		if sfi, sErr := os.Stat(stagedAuto); sErr == nil {
-			// Pre-launch GB/GBC state-size heuristic: states > 150 KB are from mGBA/SameBoy, not Gambatte (~59 KB).
-			if req.CoreOverride == "" &&
-				(req.LoadState == nil || strings.TrimSpace(req.LoadState.ServerCore) == "") &&
-				(lr.PlatformDir == "gb" || lr.PlatformDir == "gbc") &&
-				strings.EqualFold(core, "gambatte") &&
-				sfi.Size() > 150000 {
-				log.Printf("PrepareExternalLaunch: GB/GBC state size %d > 150KB with no server core; auto-switching gambatte -> mgba", sfi.Size())
-				core = "mgba"
-				coreDisp = RetroArchCoreDisplayName(core)
-				spec.CoreName = core
-				spec.CoreLibretroFile = AndroidCoreLibretroFile(core)
-				spec.SwitchedCoreFrom = "gambatte"
-				spec.SwitchedCoreTo = "mgba"
-			}
 			magic := readFileMagicHex(stagedAuto, 8)
 			if req.LoadState != nil && req.LoadState.ServerRaw != nil && len(req.LoadState.ServerRaw.Labels) > 0 {
 				log.Printf("PrepareExternalLaunch: stagedState=%q size=%d magic=%s biosMode=%q usedHLE=%v labels=%v",

@@ -210,7 +210,7 @@ func BuildSaveCatalog(
 				e.IsBrowserSave = rs.SlotName() == ""
 				e.ServerRaw = &rsCopy
 				e.serverLabels = rs.Labels
-				e.CompatBadge, e.CompatDetail = evaluateLabelCompat(rs.Labels, activeCore, paths.BIOSDir, rocknix.InstalledCoresDir)
+				e.CompatBadge, e.CompatDetail = evaluateLabelCompat(rs.Labels, activeCore, paths.BIOSDir, "")
 				if rs.OriginDeviceID != nil {
 					e.ServerDevice = *rs.OriginDeviceID
 				}

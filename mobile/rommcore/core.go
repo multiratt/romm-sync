@@ -101,7 +101,8 @@ func NewEngine(appDir, storageRoot, deviceName string) (*Engine, error) {
 		log.SetFlags(log.LstdFlags)
 	}
 
-	st, err := store.Open(cfg.DBPath())
+	// Android app-private storage is ext4/f2fs, so WAL+NORMAL is safe and significantly faster.
+	st, err := store.OpenWithOptions(cfg.DBPath(), true)
 	if err != nil {
 		if lw != nil {
 			_ = lw.Close()
@@ -586,18 +587,6 @@ func (e *Engine) ListPlatformsJSON() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	locals, _ := e.store.ListLocalRoms()
-	localByRom := map[int]bool{}
-	for _, lr := range locals {
-		localByRom[lr.RomID] = true
-	}
-	allRoms, _ := e.store.ListRoms(store.RomFilter{})
-	dlByPlat := map[int]int{}
-	for _, r := range allRoms {
-		if localByRom[r.ID] {
-			dlByPlat[r.PlatformID]++
-		}
-	}
 	out := make([]PlatformDTO, 0, len(plats))
 	for _, p := range plats {
 		out = append(out, PlatformDTO{
@@ -607,7 +596,7 @@ func (e *Engine) ListPlatformsJSON() (string, error) {
 			PlatformDir:     emu.ResolvePlatformDir(p.Slug, p.FSSlug, e.cfg.PlatformOverrides),
 			Name:            p.Name,
 			RomCount:        p.RomCount,
-			DownloadedCount: dlByPlat[p.ID],
+			DownloadedCount: p.LocalCount,
 		})
 	}
 	return marshalJSON(out)
@@ -856,12 +845,20 @@ func formatMetaLine(name string, ts time.Time, device string) string {
 }
 
 func (e *Engine) ListRecentGamesJSON(limit int) (string, error) {
+	return e.listRecentGamesInternal(limit, e.mgr.IsOnline())
+}
+
+// ListRecentGamesCachedJSON returns locally cached recent games instantly with zero network calls.
+func (e *Engine) ListRecentGamesCachedJSON(limit int) (string, error) {
+	return e.listRecentGamesInternal(limit, false)
+}
+
+func (e *Engine) listRecentGamesInternal(limit int, online bool) (string, error) {
 	if limit <= 0 {
 		limit = 30
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	online := e.mgr.IsOnline()
 	entries, err := e.mgr.BuildRecentGames(ctx, online, limit)
 	if err != nil {
 		return "", err
@@ -1487,15 +1484,22 @@ func (e *Engine) ListRequiredCoresJSON() (string, error) {
 	out := make([]RequiredCoreDTO, 0, len(entries))
 	for _, en := range entries {
 		out = append(out, RequiredCoreDTO{
-			CoreName:     en.CoreName,
-			DisplayName:  en.DisplayName,
-			SoFileName:   en.SoFileName,
-			Platforms:    en.Platforms,
-			LocalVersion: en.LocalVersion,
-			Downloaded:   en.Downloaded,
-			InRetroArch:  en.InRetroArch,
-			Status:       en.Status,
-			LocalPath:    en.DownloadedPath,
+			CoreName:           en.CoreName,
+			DisplayName:        en.DisplayName,
+			SoFileName:         en.SoFileName,
+			Platforms:          en.Platforms,
+			LocalVersion:       en.LocalVersion,
+			Downloaded:         en.Downloaded,
+			InRetroArch:        en.InRetroArch,
+			Status:             en.Status,
+			LocalPath:          en.DownloadedPath,
+			Detected:           en.Detected,
+			DetectedPaths:      en.DetectedPaths,
+			ActivePath:         en.ActivePath,
+			HasOSBundled:       en.HasOSBundled,
+			HasBackup:          en.HasBackup,
+			BackupOriginalPath: en.BackupOriginalPath,
+			BackupCreatedAt:    en.BackupCreatedAt,
 		})
 	}
 	return marshalJSON(out)
@@ -1566,36 +1570,133 @@ func (e *Engine) SyncRequiredCoresJSON() (string, error) {
 	return e.ListRequiredCoresJSON()
 }
 
+func (e *Engine) IsInsecureSkipVerify() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg != nil && e.cfg.InsecureSkipVerify
+}
+
+func (e *Engine) InspectCoreJSON(coreName string) (string, error) {
+	insp := e.mgr.InspectCore(coreName)
+	return marshalJSON(insp)
+}
+
+func (e *Engine) InstallAndroidCoreWithBackupJSON(coreName string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	insp, err := e.mgr.InstallCoreWithBackup(ctx, coreName, "")
+	if err != nil {
+		return "", err
+	}
+	return marshalJSON(insp)
+}
+
+func (e *Engine) RollbackAndroidCoreJSON(coreName string) (string, error) {
+	insp, err := e.mgr.RollbackCore(coreName)
+	if err != nil {
+		return "", err
+	}
+	return marshalJSON(insp)
+}
+
 func (e *Engine) DownloadAndroidCore(coreName string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	insp, err := e.mgr.InstallCoreWithBackup(ctx, coreName, "")
+	if err != nil {
+		return "", err
+	}
+	if insp.Backup != nil && insp.Backup.InstalledPath != "" {
+		return insp.Backup.InstalledPath, nil
+	}
+	if insp.ActivePath != "" && !insp.HasOSBundled {
+		return insp.ActivePath, nil
+	}
 	coresDir := filepath.Join(e.storageRoot, "cores")
 	if strings.TrimSpace(e.storageRoot) == "" {
 		coresDir = filepath.Join(filepath.Dir(e.cfg.RomsDir), "cores")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	return emu.DownloadLibretroCore(ctx, "", "android_arm64", coreName, coresDir)
+	return filepath.Join(coresDir, insp.SoFileName), nil
 }
 
 func (e *Engine) DownloadAllAndroidCores(listener ProgressListener) (string, error) {
+	return e.DownloadAllAndroidCoresWithOpts(false, listener)
+}
+
+func (e *Engine) DownloadAllAndroidCoresWithOpts(reinstallExisting bool, listener ProgressListener) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	updated, skipped, errs := e.mgr.UpdateAllCoresWithOpts(ctx, reinstallExisting, func(msg string) {
+		if listener != nil {
+			listener.OnProgress("cores", -1, -1, msg)
+		}
+	})
+	if errs == nil {
+		errs = []string{}
+	}
+	return marshalJSON(CoreDownloadSummaryDTO{
+		Downloaded: updated,
+		Skipped:    skipped,
+		Errors:     errs,
+	})
+}
+
+// BuildSettingsBundleJSON fetches BIOS entries, required cores, and unified overview
+// in a single scan pass to eliminate redundant hashing and HTTP calls.
+func (e *Engine) BuildSettingsBundleJSON() (string, error) {
 	coresDir := filepath.Join(e.storageRoot, "cores")
 	if strings.TrimSpace(e.storageRoot) == "" {
 		coresDir = filepath.Join(filepath.Dir(e.cfg.RomsDir), "cores")
 	}
-	reqs := e.mgr.BuildRequiredCoresForPlatforms(coresDir, true)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	sum := CoreDownloadSummaryDTO{Errors: []string{}}
-	for i, r := range reqs {
-		if listener != nil {
-			listener.OnProgress("cores", int64(i), int64(len(reqs)), fmt.Sprintf("Downloading %s (%d/%d)...", r.CoreName, i+1, len(reqs)))
+	bundle, _ := e.mgr.BuildBIOSCompatBundle(ctx, coresDir, true, e.mgr.IsOnline())
+	ov := &syncer.BIOSOverview{Emulators: []syncer.EmulatorReadinessEntry{}, OtherBIOS: []syncer.BIOSEntry{}}
+	biosEntries := []syncer.BIOSEntry{}
+	reqDTOs := []RequiredCoreDTO{}
+	if bundle != nil {
+		if bundle.Overview != nil {
+			ov = bundle.Overview
+			if ov.Emulators == nil {
+				ov.Emulators = []syncer.EmulatorReadinessEntry{}
+			}
+			if ov.OtherBIOS == nil {
+				ov.OtherBIOS = []syncer.BIOSEntry{}
+			}
 		}
-		if _, err := emu.DownloadLibretroCore(ctx, "", "android_arm64", r.CoreName, coresDir); err != nil {
-			sum.Errors = append(sum.Errors, fmt.Sprintf("%s: %v", r.CoreName, err))
-		} else {
-			sum.Downloaded++
+		if bundle.BIOSEntries != nil {
+			biosEntries = bundle.BIOSEntries
+		}
+		for _, en := range bundle.RequiredCores {
+			reqDTOs = append(reqDTOs, RequiredCoreDTO{
+				CoreName:           en.CoreName,
+				DisplayName:        en.DisplayName,
+				SoFileName:         en.SoFileName,
+				Platforms:          en.Platforms,
+				LocalVersion:       en.LocalVersion,
+				Downloaded:         en.Downloaded,
+				InRetroArch:        en.InRetroArch,
+				Status:             en.Status,
+				LocalPath:          en.DownloadedPath,
+				Detected:           en.Detected,
+				DetectedPaths:      en.DetectedPaths,
+				ActivePath:         en.ActivePath,
+				HasOSBundled:       en.HasOSBundled,
+				HasBackup:          en.HasBackup,
+				BackupOriginalPath: en.BackupOriginalPath,
+				BackupCreatedAt:    en.BackupCreatedAt,
+			})
 		}
 	}
-	return marshalJSON(sum)
+	return marshalJSON(struct {
+		Overview      *syncer.BIOSOverview `json:"overview"`
+		BIOSEntries   []syncer.BIOSEntry   `json:"bios_entries"`
+		RequiredCores []RequiredCoreDTO    `json:"required_cores"`
+	}{
+		Overview:      ov,
+		BIOSEntries:   biosEntries,
+		RequiredCores: reqDTOs,
+	})
 }
 
 func (e *Engine) BuildBIOSCatalogJSON() (string, error) {
