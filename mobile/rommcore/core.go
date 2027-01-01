@@ -263,6 +263,7 @@ func (e *Engine) GetConfigJSON() (string, error) {
 		AutoSyncOnStartup:   c.AutoSyncOnStartup,
 		AutoSyncOnReconnect: c.AutoSyncOnReconnect,
 		AutoSyncOnPlay:      c.AutoSyncOnPlay,
+		SyncMode:            c.SyncMode,
 		SyncPolicy:          c.SyncPolicy,
 		SaveMode:            c.SaveMode,
 		SyncStates:          c.SyncStates,
@@ -304,6 +305,9 @@ func (e *Engine) UpdateConfigJSON(patchJSON string) (string, error) {
 	}
 	if p.AutoSyncOnPlay != nil {
 		e.cfg.AutoSyncOnPlay = *p.AutoSyncOnPlay
+	}
+	if p.SyncMode != nil {
+		e.cfg.SyncMode = *p.SyncMode
 	}
 	if p.SyncPolicy != nil {
 		e.cfg.SyncPolicy = *p.SyncPolicy

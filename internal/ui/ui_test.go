@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,10 +261,13 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	app.SetLogWriter(lw)
 	app.openSettings()
 	app.render()
-	// Tab 0: Sync (non-overlapping Auto-Sync controls + Conflict Resolution)
+	// Tab 0: Sync (non-overlapping Auto-Sync controls + Sync Method + Conflict Resolution)
 	syncItems := app.settingsItems()
-	if len(syncItems) != 9 || syncItems[0].id != "auto_sync_startup" || syncItems[1].id != "auto_sync_reconnect" || syncItems[2].id != "auto_sync_play" || syncItems[3].id != "conflict_policy" {
+	if len(syncItems) != 10 || syncItems[0].id != "auto_sync_startup" || syncItems[1].id != "auto_sync_reconnect" || syncItems[2].id != "auto_sync_play" || syncItems[3].id != "sync_mode" || syncItems[4].id != "conflict_policy" {
 		t.Fatalf("unexpected Sync tab items: %+v", syncItems)
+	}
+	if syncItems[3].val != "Diff (Fast)" {
+		t.Fatalf("expected default Sync Method to be Diff (Fast), got %q", syncItems[3].val)
 	}
 	for _, it := range syncItems {
 		if it.label == "Auto-Sync Mode" {
@@ -519,5 +525,63 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	app.handleDetail(ActionDown)
 	if app.detail.cursor != 1 {
 		t.Fatalf("expected detail cursor clamped at 1, got %d", app.detail.cursor)
+	}
+}
+
+func TestStartupSyncDisabledDoesNotTriggerOnColdStart(t *testing.T) {
+	var syncHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/heartbeat":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"SYSTEM":{"VERSION":"5.0.0"}}`))
+		case "/api/platforms", "/api/firmware", "/api/saves", "/api/states", "/api/sync/negotiate":
+			syncHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	cfg := config.Default(tmp)
+	cfg.ServerURL = srv.URL
+	cfg.Token = "tok"
+	cfg.AutoSyncOnStartup = false
+	cfg.AutoSyncOnReconnect = true
+	cfg.BIOSSyncMode = "2way"
+	cfg.RomsDir = filepath.Join(tmp, "roms")
+	cfg.SaveStatesDir = filepath.Join(tmp, "savestates")
+	cfg.BIOSDir = filepath.Join(tmp, "bios")
+
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Enqueue a pending op to verify even with pending ops, startup sync OFF does not fire on cold start.
+	_ = st.UpsertPendingOp(store.PendingOp{Kind: "save", RomID: 1, PlatformDir: "gba", SlotKey: "autosave", LocalPath: filepath.Join(tmp, "x.srm")})
+
+	client := romm.NewClient(srv.URL, false)
+	client.SetBearerToken("tok")
+	mgr := syncer.NewManager(cfg, client, st)
+	app, err := NewApp(cfg, st, client, mgr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app.probeAndMaybeSync(true)
+	time.Sleep(150 * time.Millisecond)
+
+	if app.isBusy() {
+		t.Fatalf("expected app not busy when AutoSyncOnStartup is false")
+	}
+	if got := syncHits.Load(); got != 0 {
+		t.Fatalf("expected 0 catalog/BIOS/save sync calls when AutoSyncOnStartup is false, got %d", got)
+	}
+	if !mgr.IsOnline() {
+		t.Fatalf("expected initial heartbeat probe to mark app online")
 	}
 }

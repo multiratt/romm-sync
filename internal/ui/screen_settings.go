@@ -243,15 +243,20 @@ func (a *App) settingsItems() []settingItem {
 		}
 	default: // Sync
 		localCnt, _ := a.store.CountLocalRoms()
+		syncModeVal := "Diff (Fast)"
+		if a.cfg.SyncMode == "full" {
+			syncModeVal = "Full (All)"
+		}
 		return []settingItem{
 			{id: "auto_sync_startup", label: "Auto-Sync on App Start", val: boolTxt(a.cfg.AutoSyncOnStartup)},
 			{id: "auto_sync_reconnect", label: "Auto-Sync on Reconnect", val: boolTxt(a.cfg.AutoSyncOnReconnect)},
 			{id: "auto_sync_play", label: "Auto-Sync While Playing", val: boolTxt(a.cfg.AutoSyncOnPlay)},
+			{id: "sync_mode", label: "Sync Method", val: syncModeVal},
 			{id: "conflict_policy", label: "Conflict Resolution", val: conflictVal},
 			{id: "save_mode", label: "Cross-Device Save Mode", val: saveModeVal},
 			{id: "backup_keep", label: "Backup Retention", val: bk},
 			{id: "refresh_local", label: "Refresh Local Library", val: fmt.Sprintf("%d local", localCnt)},
-			{id: "manual_sync", label: "Manual Full Sync Now", val: fmt.Sprintf("%d queued", pend)},
+			{id: "manual_sync", label: "Manual Sync Now", val: fmt.Sprintf("%d queued", pend)},
 			{id: "sync_history", label: "Sync History", val: "Open Log"},
 		}
 	}
@@ -472,6 +477,12 @@ func (a *App) activateSettingByID(id string) {
 		a.cfg.AutoSyncOnReconnect = !a.cfg.AutoSyncOnReconnect
 	case "auto_sync_play":
 		a.cfg.AutoSyncOnPlay = !a.cfg.AutoSyncOnPlay
+	case "sync_mode":
+		if a.cfg.SyncMode == "full" {
+			a.cfg.SyncMode = "diff"
+		} else {
+			a.cfg.SyncMode = "full"
+		}
 	case "conflict_policy":
 		if a.cfg.SyncPolicy == "manual" {
 			a.cfg.SyncPolicy = "newest_wins"

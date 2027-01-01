@@ -331,6 +331,13 @@ func SyncStatesForRom(ctx context.Context, client *romm.Client, st *store.Store,
 		res.Errors = append(res.Errors, fmt.Sprintf("list states (%s): %v", rom.Name, err))
 		return res
 	}
+	return SyncStatesForRomWithRemote(ctx, client, st, rom, lr, activeCore, cfg, remote)
+}
+
+// SyncStatesForRomWithRemote runs the 3-way MD5 ledger sync using a pre-fetched slice of server states
+// so diff-based SyncAll can avoid redundant per-ROM GET /api/states calls.
+func SyncStatesForRomWithRemote(ctx context.Context, client *romm.Client, st *store.Store, rom store.Rom, lr store.LocalRom, activeCore string, cfg StateSyncConfig, remote []romm.StateSchema) SyncResult {
+	var res SyncResult
 	latestRemote := pickLatestRemoteBySlotForCore(remote, lr.RomStem, activeCore)
 
 	stateDir := cfg.Paths.PlatformSaveStatesDir(lr.PlatformDir)

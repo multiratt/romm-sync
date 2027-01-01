@@ -22,6 +22,7 @@ type ConfigDTO struct {
 	AutoSyncOnStartup   bool             `json:"auto_sync_on_startup"`
 	AutoSyncOnReconnect bool             `json:"auto_sync_on_reconnect"`
 	AutoSyncOnPlay     bool              `json:"auto_sync_on_play"`
+	SyncMode           string            `json:"sync_mode"`
 	SyncPolicy         string            `json:"sync_policy"`
 	SaveMode           string            `json:"save_mode"`
 	SyncStates         bool              `json:"sync_states"`
@@ -48,6 +49,7 @@ type ConfigPatchDTO struct {
 	AutoSyncOnStartup   *bool   `json:"auto_sync_on_startup,omitempty"`
 	AutoSyncOnReconnect *bool   `json:"auto_sync_on_reconnect,omitempty"`
 	AutoSyncOnPlay      *bool   `json:"auto_sync_on_play,omitempty"`
+	SyncMode            *string `json:"sync_mode,omitempty"`
 	SyncPolicy          *string `json:"sync_policy,omitempty"`
 	SaveMode            *string `json:"save_mode,omitempty"`
 	ExtractArchives     *bool   `json:"extract_archives,omitempty"`

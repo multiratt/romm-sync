@@ -28,6 +28,7 @@ type Platform struct {
 	CustomName  string `json:"custom_name"`
 	RomCount    int    `json:"rom_count"`
 	DisplayName string `json:"display_name"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 func (p Platform) EffectiveName() string {
@@ -206,6 +207,73 @@ func (c *Client) GetAllPlatformRoms(ctx context.Context, platformID int) ([]Rom,
 		}
 	}
 	return all, nil
+}
+
+// GetPlatformLatestRomProbe performs a lightweight 1-row query (without files)
+// to detect whether a platform's ROM count or latest updated_at changed.
+func (c *Client) GetPlatformLatestRomProbe(ctx context.Context, platformID int) (total int, latest string, err error) {
+	q := url.Values{}
+	q.Add("platform_ids", strconv.Itoa(platformID))
+	q.Set("limit", "1")
+	q.Set("offset", "0")
+	q.Set("order_by", "updated_at")
+	q.Set("order_dir", "desc")
+	u := c.BaseURL() + "/api/roms?" + q.Encode()
+	var body []byte
+	err = c.doWithAuthRetry(ctx, func() error {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if reqErr != nil {
+			return reqErr
+		}
+		if auth := c.AuthHeader(); auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", DefaultUserAgent)
+		resp, doErr := c.httpClient.Do(req)
+		if doErr != nil {
+			return doErr
+		}
+		defer resp.Body.Close()
+		data, rErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		if rErr != nil {
+			return rErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return &StatusError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(data))}
+		}
+		body = data
+		return nil
+	})
+	if err != nil {
+		return 0, "", err
+	}
+	trimmed := bytesTrimLeftSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var items []Rom
+		if jErr := json.Unmarshal(body, &items); jErr != nil {
+			return 0, "", jErr
+		}
+		if len(items) == 0 {
+			return 0, "", nil
+		}
+		if items[0].UpdatedAt != "" {
+			return len(items), items[0].UpdatedAt, nil
+		}
+		return len(items), fmt.Sprintf("id:%d", items[0].ID), nil
+	}
+	var page PaginatedRoms
+	if jErr := json.Unmarshal(body, &page); jErr != nil {
+		return 0, "", jErr
+	}
+	if len(page.Items) > 0 {
+		if page.Items[0].UpdatedAt != "" {
+			latest = page.Items[0].UpdatedAt
+		} else {
+			latest = fmt.Sprintf("id:%d", page.Items[0].ID)
+		}
+	}
+	return page.Total, latest, nil
 }
 
 func (c *Client) GetRom(ctx context.Context, id int) (*Rom, error) {

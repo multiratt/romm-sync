@@ -527,10 +527,18 @@ func (a *App) probeAndMaybeSync(startup bool) {
 	}
 	a.markDirty()
 
-	if online && ((startup && a.cfg.AutoSyncOnStartup) || (transitioned && a.cfg.AutoSyncOnReconnect)) {
-		pending, _ := a.store.CountPendingOps()
-		if pending > 0 || startup {
-			a.runTask("Auto Sync", "Syncing with RomM...", func(progress func(string, float64)) {
+	shouldSync := false
+	if online {
+		if startup {
+			// When Auto-Sync on App Start is OFF, never fall through to Auto-Sync on Reconnect on cold start.
+			shouldSync = a.cfg.AutoSyncOnStartup
+		} else if transitioned && a.cfg.AutoSyncOnReconnect {
+			pending, _ := a.store.CountPendingOps()
+			shouldSync = pending > 0
+		}
+	}
+	if shouldSync {
+		a.runTask("Auto Sync", "Syncing with RomM...", func(progress func(string, float64)) {
 				if startup {
 					progress("Refreshing catalog & platforms...", -1)
 					if err := a.mgr.RefreshCatalog(ctx, func(msg string) {
@@ -569,7 +577,6 @@ func (a *App) probeAndMaybeSync(startup bool) {
 					a.showToast("Auto-sync error: "+res.Errors[0], colDanger, 4*time.Second)
 				}
 			})
-		}
 	}
 }
 

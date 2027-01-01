@@ -39,6 +39,7 @@ type Manager struct {
 	host           HostRuntime
 	androidRAOpts  AndroidRetroArchOptions
 	online         bool
+	hasProbedOnce  bool
 	lastOnlineAt   time.Time
 	serverVer      string
 	conflicts      []SyncConflict
@@ -306,6 +307,8 @@ func (m *Manager) CheckOnline(ctx context.Context) (bool, bool) {
 
 	m.mu.Lock()
 	wasOnline := m.online
+	probedBefore := m.hasProbedOnce
+	m.hasProbedOnce = true
 	m.online = nowOnline
 	if nowOnline {
 		m.lastOnlineAt = time.Now()
@@ -318,10 +321,14 @@ func (m *Manager) CheckOnline(ctx context.Context) (bool, bool) {
 	if wasOnline && !nowOnline {
 		log.Printf("CheckOnline: transitioned offline: %v", err)
 	}
-	return nowOnline, !wasOnline && nowOnline
+	return nowOnline, probedBefore && !wasOnline && nowOnline
 }
 
 func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string)) error {
+	return m.RefreshCatalogWithOpts(ctx, m.cfg.SyncMode == "full", onProgress)
+}
+
+func (m *Manager) RefreshCatalogWithOpts(ctx context.Context, forceFull bool, onProgress func(msg string)) error {
 	if onProgress != nil {
 		onProgress("Fetching platforms...")
 	}
@@ -349,21 +356,92 @@ func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string
 	for _, p := range storePlats {
 		activeIDs = append(activeIDs, p.ID)
 	}
+
+	var changedIdx []int
+	newTokens := make([]string, len(plats))
+	skippedPlats := 0
+	if forceFull {
+		for i := range plats {
+			changedIdx = append(changedIdx, i)
+		}
+	} else {
+		romCounts, _ := m.store.CountRomsByPlatform()
+		type probeRes struct {
+			skip  bool
+			token string
+		}
+		probeOut := make([]probeRes, len(plats))
+		workers := 4
+		if len(plats) < workers {
+			workers = len(plats)
+		}
+		if workers > 0 {
+			jobs := make(chan int, len(plats))
+			for i := range plats {
+				jobs <- i
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for idx := range jobs {
+						p := plats[idx]
+						cachedCnt := romCounts[p.ID]
+						metaKey := fmt.Sprintf("catalog_plat:%d", p.ID)
+						prevMeta, _ := m.store.GetSyncMeta(metaKey)
+						stamp := ""
+						switch {
+						case p.UpdatedAt != "":
+							stamp = "pu:" + p.UpdatedAt
+						case p.RomCount == 0:
+							stamp = "empty"
+						case cachedCnt == p.RomCount:
+							if total, latest, pErr := m.client.GetPlatformLatestRomProbe(ctx, p.ID); pErr == nil && total == p.RomCount {
+								stamp = fmt.Sprintf("ru:%d|%s", total, latest)
+							}
+						}
+						if stamp != "" {
+							tok := fmt.Sprintf("%d|%s", p.RomCount, stamp)
+							probeOut[idx].token = tok
+							if cachedCnt == p.RomCount && (prevMeta == tok || (p.RomCount == 0 && prevMeta == "")) {
+								probeOut[idx].skip = true
+								if prevMeta == "" && p.RomCount == 0 {
+									_ = m.store.SetSyncMeta(metaKey, tok)
+								}
+							}
+						}
+					}
+				}()
+			}
+			wg.Wait()
+		}
+		for i := range plats {
+			if probeOut[i].skip {
+				skippedPlats++
+				continue
+			}
+			changedIdx = append(changedIdx, i)
+			newTokens[i] = probeOut[i].token
+		}
+	}
+
 	type platFetchResult struct {
 		idx  int
 		plat romm.Platform
 		roms []romm.Rom
 		err  error
 	}
-	results := make([]platFetchResult, len(plats))
+	results := make([]platFetchResult, len(changedIdx))
 	workers := 4
-	if len(plats) < workers {
-		workers = len(plats)
+	if len(changedIdx) < workers {
+		workers = len(changedIdx)
 	}
 	if workers > 0 {
-		jobs := make(chan int, len(plats))
-		for i := range plats {
-			jobs <- i
+		jobs := make(chan int, len(changedIdx))
+		for pos := range changedIdx {
+			jobs <- pos
 		}
 		close(jobs)
 		var wg sync.WaitGroup
@@ -373,14 +451,15 @@ func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for idx := range jobs {
+				for pos := range jobs {
+					idx := changedIdx[pos]
 					p := plats[idx]
 					roms, rErr := m.client.GetAllPlatformRoms(ctx, p.ID)
-					results[idx] = platFetchResult{idx: idx, plat: p, roms: roms, err: rErr}
+					results[pos] = platFetchResult{idx: idx, plat: p, roms: roms, err: rErr}
 					if onProgress != nil {
 						progMu.Lock()
 						doneCnt++
-						onProgress(fmt.Sprintf("Syncing catalog: %s (%d/%d)", p.EffectiveName(), doneCnt, len(plats)))
+						onProgress(fmt.Sprintf("Syncing catalog: %s (%d/%d)", p.EffectiveName(), doneCnt, len(changedIdx)))
 						progMu.Unlock()
 					}
 				}
@@ -395,7 +474,15 @@ func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string
 		}
 		roms := fr.roms
 		var sroms []store.Rom
+		maxUpdated := ""
+		maxID := 0
 		for _, r := range roms {
+			if r.UpdatedAt > maxUpdated {
+				maxUpdated = r.UpdatedAt
+			}
+			if r.ID > maxID {
+				maxID = r.ID
+			}
 			var files []store.RomFileInfo
 			for _, f := range r.Files {
 				files = append(files, store.RomFileInfo{
@@ -430,16 +517,39 @@ func (m *Manager) RefreshCatalog(ctx context.Context, onProgress func(msg string
 		if err := m.store.PruneRemovedRomsForPlatform(p.ID, keepIDs); err != nil {
 			log.Printf("RefreshCatalog: prune removed roms for %s failed: %v", p.EffectiveName(), err)
 		}
+		tok := newTokens[fr.idx]
+		if tok == "" {
+			switch {
+			case p.UpdatedAt != "":
+				tok = fmt.Sprintf("%d|pu:%s", p.RomCount, p.UpdatedAt)
+			case len(roms) == 0:
+				tok = "0|empty"
+			case maxUpdated != "":
+				tok = fmt.Sprintf("%d|ru:%d|%s", len(roms), len(roms), maxUpdated)
+			default:
+				tok = fmt.Sprintf("%d|ru:%d|id:%d", len(roms), len(roms), maxID)
+			}
+		}
+		_ = m.store.SetSyncMeta(fmt.Sprintf("catalog_plat:%d", p.ID), tok)
 	}
 	if len(activeIDs) > 0 {
 		if err := m.store.PruneRemovedPlatforms(activeIDs); err != nil {
 			log.Printf("RefreshCatalog: prune removed platforms failed: %v", err)
 		}
 	}
+	mode := "diff"
+	if forceFull {
+		mode = "full"
+	}
+	log.Printf("RefreshCatalog mode=%s platforms=%d changed=%d skipped=%d", mode, len(plats), len(changedIdx), skippedPlats)
 	return nil
 }
 
 func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
+	return m.syncRomSelective(ctx, romID, true, m.cfg.SyncStates, false, nil)
+}
+
+func (m *Manager) syncRomSelective(ctx context.Context, romID int, doSaves, doStates, hasPrefetchedStates bool, prefetchedStates []romm.StateSchema) SyncResult {
 	var total SyncResult
 	rom, err := m.store.GetRom(romID)
 	if err != nil || rom == nil {
@@ -455,82 +565,84 @@ func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
 
 	forceNoBIOS := m.cfg.BIOSCompatMode == "hle" && rocknix.CoreSupportsHLE(core)
 	activeSlot := effectiveActiveSlot(*lr, m.cfg.DefaultSaveSlot)
-	saveRes := SyncSavesForRom(ctx, m.client, m.store, *rom, *lr, core, SaveSyncConfig{
-		DeviceID:        m.cfg.DeviceID,
-		DeviceName:      m.cfg.DeviceName,
-		DefaultSlot:     m.cfg.DefaultSaveSlot,
-		BackupKeepCount: m.cfg.BackupKeepCount,
-		ForceNoBIOS:     forceNoBIOS,
-		SyncPolicy:      m.cfg.SyncPolicy,
-		Paths:           m.Paths(),
-	})
-	total.Merge(saveRes)
+	if doSaves {
+		saveRes := SyncSavesForRom(ctx, m.client, m.store, *rom, *lr, core, SaveSyncConfig{
+			DeviceID:        m.cfg.DeviceID,
+			DeviceName:      m.cfg.DeviceName,
+			DefaultSlot:     m.cfg.DefaultSaveSlot,
+			BackupKeepCount: m.cfg.BackupKeepCount,
+			ForceNoBIOS:     forceNoBIOS,
+			SyncPolicy:      m.cfg.SyncPolicy,
+			Paths:           m.Paths(),
+		})
+		total.Merge(saveRes)
 
-	if len(saveRes.Errors) == 0 && len(saveRes.Conflicts) == 0 {
-		if ops, pErr := m.store.ListPendingOps(); pErr == nil {
-			for _, op := range ops {
-				if op.RomID != romID || op.Kind != "save" {
-					continue
-				}
-				_, statErr := os.Stat(op.LocalPath)
-				if op.SlotKey == activeSlot || os.IsNotExist(statErr) {
-					_ = m.store.DeletePendingOp(op.ID)
+		if len(saveRes.Errors) == 0 && len(saveRes.Conflicts) == 0 {
+			if ops, pErr := m.store.ListPendingOps(); pErr == nil {
+				for _, op := range ops {
+					if op.RomID != romID || op.Kind != "save" {
+						continue
+					}
+					_, statErr := os.Stat(op.LocalPath)
+					if op.SlotKey == activeSlot || os.IsNotExist(statErr) {
+						_ = m.store.DeletePendingOp(op.ID)
+					}
 				}
 			}
 		}
 	}
 
 	// Flush any pending custom:srv-<id> state ops recorded offline.
-	if ops, pErr := m.store.ListPendingOps(); pErr == nil {
-		for _, op := range ops {
-			if op.RomID != romID || op.Kind != "state" || !strings.HasPrefix(op.SlotKey, "custom:srv-") {
-				continue
-			}
-			if _, statErr := os.Stat(op.LocalPath); os.IsNotExist(statErr) {
-				_ = m.store.DeletePendingOp(op.ID)
-				continue
-			}
-			srvID, _ := strconv.Atoi(strings.TrimPrefix(op.SlotKey, "custom:srv-"))
-			thumb := ""
-			if fi, err := os.Stat(op.LocalPath + ".png"); err == nil && fi.Size() > 0 {
-				thumb = op.LocalPath + ".png"
-			}
-			opCore := firstNonEmpty(op.Core, core)
-			var uploaded *romm.StateSchema
-			var upErr error
-			if srvID > 0 {
-				uploaded, upErr = m.client.UpdateState(ctx, srvID, m.cfg.DeviceID, op.LocalPath, thumb)
-			}
-			if srvID <= 0 || romm.IsConflict(upErr) || romm.IsNotFound(upErr) {
-				uploaded, upErr = m.client.UploadState(ctx, romm.UploadStateParams{
-					RomID: rom.ID, StatePath: op.LocalPath,
-					StateFileName: fmt.Sprintf("%s.state", lr.RomStem), ScreenshotPath: thumb,
-					Emulator: "retroarch", Core: opCore,
-					CoreVersion: rocknix.ReadCoreVersion("", opCore),
-					DeviceID:    m.cfg.DeviceID,
-				})
-			}
-			if upErr != nil {
-				log.Printf("flush custom pending state failed rom=%d slot=%s: %v", rom.ID, op.SlotKey, upErr)
-				total.Errors = append(total.Errors, fmt.Sprintf("upload pending state %s: %v", op.SlotKey, upErr))
-				_ = m.store.AddHistory(store.SyncHistoryEntry{Kind: "state", Action: "upload", RomID: rom.ID, RomName: rom.Name, Detail: upErr.Error(), OK: false})
-			} else {
-				if uploaded != nil && uploaded.ID > 0 {
-					m.tagStateLabelsBestEffort(ctx, uploaded.ID, opCore, forceNoBIOS)
+	if doStates {
+		if ops, pErr := m.store.ListPendingOps(); pErr == nil {
+			for _, op := range ops {
+				if op.RomID != romID || op.Kind != "state" || !strings.HasPrefix(op.SlotKey, "custom:srv-") {
+					continue
 				}
-				total.Uploaded++
-				_ = m.store.DeletePendingOp(op.ID)
-				detail := op.SlotKey
-				if uploaded != nil && uploaded.ID > 0 {
-					detail = fmt.Sprintf("server#%d", uploaded.ID)
+				if _, statErr := os.Stat(op.LocalPath); os.IsNotExist(statErr) {
+					_ = m.store.DeletePendingOp(op.ID)
+					continue
 				}
-				_ = m.store.AddHistory(store.SyncHistoryEntry{Kind: "state", Action: "upload", RomID: rom.ID, RomName: rom.Name, Detail: detail, OK: true})
+				srvID, _ := strconv.Atoi(strings.TrimPrefix(op.SlotKey, "custom:srv-"))
+				thumb := ""
+				if fi, err := os.Stat(op.LocalPath + ".png"); err == nil && fi.Size() > 0 {
+					thumb = op.LocalPath + ".png"
+				}
+				opCore := firstNonEmpty(op.Core, core)
+				var uploaded *romm.StateSchema
+				var upErr error
+				if srvID > 0 {
+					uploaded, upErr = m.client.UpdateState(ctx, srvID, m.cfg.DeviceID, op.LocalPath, thumb)
+				}
+				if srvID <= 0 || romm.IsConflict(upErr) || romm.IsNotFound(upErr) {
+					uploaded, upErr = m.client.UploadState(ctx, romm.UploadStateParams{
+						RomID: rom.ID, StatePath: op.LocalPath,
+						StateFileName: fmt.Sprintf("%s.state", lr.RomStem), ScreenshotPath: thumb,
+						Emulator: "retroarch", Core: opCore,
+						CoreVersion: rocknix.ReadCoreVersion("", opCore),
+						DeviceID:    m.cfg.DeviceID,
+					})
+				}
+				if upErr != nil {
+					log.Printf("flush custom pending state failed rom=%d slot=%s: %v", rom.ID, op.SlotKey, upErr)
+					total.Errors = append(total.Errors, fmt.Sprintf("upload pending state %s: %v", op.SlotKey, upErr))
+					_ = m.store.AddHistory(store.SyncHistoryEntry{Kind: "state", Action: "upload", RomID: rom.ID, RomName: rom.Name, Detail: upErr.Error(), OK: false})
+				} else {
+					if uploaded != nil && uploaded.ID > 0 {
+						m.tagStateLabelsBestEffort(ctx, uploaded.ID, opCore, forceNoBIOS)
+					}
+					total.Uploaded++
+					_ = m.store.DeletePendingOp(op.ID)
+					detail := op.SlotKey
+					if uploaded != nil && uploaded.ID > 0 {
+						detail = fmt.Sprintf("server#%d", uploaded.ID)
+					}
+					_ = m.store.AddHistory(store.SyncHistoryEntry{Kind: "state", Action: "upload", RomID: rom.ID, RomName: rom.Name, Detail: detail, OK: true})
+				}
 			}
 		}
-	}
 
-	if m.cfg.SyncStates {
-		stateRes := SyncStatesForRom(ctx, m.client, m.store, *rom, *lr, core, StateSyncConfig{
+		stateCfg := StateSyncConfig{
 			DeviceID:        m.cfg.DeviceID,
 			DeviceName:      m.cfg.DeviceName,
 			CoreVersion:     rocknix.ReadCoreVersion("", core),
@@ -538,7 +650,13 @@ func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
 			ForceNoBIOS:     forceNoBIOS,
 			SyncPolicy:      m.cfg.SyncPolicy,
 			Paths:           m.Paths(),
-		})
+		}
+		var stateRes SyncResult
+		if hasPrefetchedStates {
+			stateRes = SyncStatesForRomWithRemote(ctx, m.client, m.store, *rom, *lr, core, stateCfg, prefetchedStates)
+		} else {
+			stateRes = SyncStatesForRom(ctx, m.client, m.store, *rom, *lr, core, stateCfg)
+		}
 		total.Merge(stateRes)
 		if len(stateRes.Errors) == 0 && len(stateRes.Conflicts) == 0 {
 			if ops, pErr := m.store.ListPendingOps(); pErr == nil {
@@ -565,9 +683,110 @@ func (m *Manager) SyncRom(ctx context.Context, romID int) SyncResult {
 	return total
 }
 
-// SyncAll syncs pending offline ops first, then syncs every locally downloaded game.
+func (m *Manager) romHasSaveDiff(lr store.LocalRom, activeSlot string, srvSaves []romm.SaveSchema) bool {
+	platDir := m.Paths().PlatformRomDir(lr.PlatformDir)
+	localSaves := ScanLocalSaves(platDir, lr.RomStem)
+	var latestSrv *romm.SaveSchema
+	for i := range srvSaves {
+		s := &srvSaves[i]
+		sn := s.SlotName()
+		if sn != activeSlot && !(activeSlot == "autosave" && sn == "") {
+			continue
+		}
+		if latestSrv == nil || s.UpdatedAt.After(latestSrv.UpdatedAt) || (s.UpdatedAt.Equal(latestSrv.UpdatedAt) && s.ID > latestSrv.ID) {
+			latestSrv = s
+		}
+	}
+	if len(localSaves) == 0 && latestSrv == nil {
+		return false
+	}
+	if len(localSaves) == 0 && latestSrv != nil {
+		return true
+	}
+	if len(localSaves) > 0 && latestSrv == nil {
+		for _, ls := range localSaves {
+			if !IsEmptySaveFile(ls.Path) {
+				return true
+			}
+		}
+		return false
+	}
+	ledgers, _ := m.store.ListSaveLedgerForRom(lr.RomID)
+	ledByKey := make(map[string]store.SaveLedgerEntry, len(ledgers))
+	for _, le := range ledgers {
+		ledByKey[le.Slot+"|"+le.FileName] = le
+	}
+	for _, ls := range localSaves {
+		if latestSrv.ContentHash != "" && strings.EqualFold(latestSrv.ContentHash, ls.MD5) {
+			continue
+		}
+		led, ok := ledByKey[activeSlot+"|"+ls.FileName]
+		if ok &&
+			strings.EqualFold(ls.MD5, led.LastSyncedLocalMD5) &&
+			latestSrv.ID == led.LastSyncedServerID &&
+			(latestSrv.ContentHash == "" || led.LastSyncedSrvMD5 == "" || strings.EqualFold(latestSrv.ContentHash, led.LastSyncedSrvMD5)) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (m *Manager) romHasStateDiff(lr store.LocalRom, core string, remoteStates []romm.StateSchema) bool {
+	stateDir := m.Paths().PlatformSaveStatesDir(lr.PlatformDir)
+	locals := ScanLocalStates(stateDir, lr.RomStem)
+	localBySlot := map[string]LocalState{}
+	for _, ls := range locals {
+		if IsCanonicalSlotKey(ls.SlotKey) {
+			localBySlot[ls.SlotKey] = ls
+		}
+	}
+	latestRemote := pickLatestRemoteBySlotForCore(remoteStates, lr.RomStem, core)
+	slots := map[string]bool{}
+	for sk := range localBySlot {
+		slots[sk] = true
+	}
+	for sk := range latestRemote {
+		slots[sk] = true
+	}
+	if len(slots) == 0 {
+		return false
+	}
+	ledgers, _ := m.store.ListStateLedgerForRom(lr.RomID)
+	ledBySlot := make(map[string]store.StateLedgerEntry, len(ledgers))
+	for _, le := range ledgers {
+		ledBySlot[le.SlotKey] = le
+	}
+	for sk := range slots {
+		ls, hasLocal := localBySlot[sk]
+		rs, hasRemote := latestRemote[sk]
+		if hasLocal != hasRemote {
+			return true
+		}
+		if rs.ContentHash != "" && strings.EqualFold(rs.ContentHash, ls.MD5) {
+			continue
+		}
+		led, ok := ledBySlot[sk]
+		if ok &&
+			strings.EqualFold(ls.MD5, led.LastSyncedLocalMD5) &&
+			rs.ID == led.LastSyncedServerID &&
+			(rs.ContentHash == "" || led.LastSyncedSrvMD5 == "" || strings.EqualFold(rs.ContentHash, led.LastSyncedSrvMD5)) &&
+			(led.ServerUpdatedAt == "" || rs.UpdatedAt.UTC().Format(time.RFC3339) == led.ServerUpdatedAt) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// SyncAll syncs pending offline ops first, then syncs locally downloaded games
+// according to cfg.SyncMode ("diff" fast default or "full").
 // Conflicts are never silently overwritten.
 func (m *Manager) SyncAll(ctx context.Context, onProgress func(msg string)) SyncResult {
+	return m.SyncAllWithOpts(ctx, m.cfg.SyncMode == "full", onProgress)
+}
+
+func (m *Manager) SyncAllWithOpts(ctx context.Context, forceFull bool, onProgress func(msg string)) SyncResult {
 	var total SyncResult
 	m.FlushPendingPlaySessions(ctx)
 
@@ -597,15 +816,88 @@ func (m *Manager) SyncAll(ctx context.Context, onProgress func(msg string)) Sync
 		total.Merge(res)
 	}
 
-	for i, lr := range locals {
-		if synced[lr.RomID] {
-			continue
+	if forceFull {
+		for i, lr := range locals {
+			if synced[lr.RomID] {
+				continue
+			}
+			if onProgress != nil {
+				onProgress(fmt.Sprintf("Syncing game %d/%d...", i+1, len(locals)))
+			}
+			res := m.SyncRom(ctx, lr.RomID)
+			total.Merge(res)
 		}
+		log.Printf("SyncAll mode=full total=%d up=%d dl=%d conflicts=%d errs=%d", len(locals), total.Uploaded, total.Downloaded, len(total.Conflicts), len(total.Errors))
+	} else {
 		if onProgress != nil {
-			onProgress(fmt.Sprintf("Syncing game %d/%d...", i+1, len(locals)))
+			onProgress(fmt.Sprintf("Checking diffs (%d games)...", len(locals)))
 		}
-		res := m.SyncRom(ctx, lr.RomID)
-		total.Merge(res)
+		var savesByRom map[int][]romm.SaveSchema
+		var statesByRom map[int][]romm.StateSchema
+		bulkSavesOK := false
+		bulkStatesOK := false
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if allSaves, sErr := m.client.ListSaves(ctx, 0, ""); sErr == nil {
+				m := make(map[int][]romm.SaveSchema, len(allSaves))
+				for _, s := range allSaves {
+					m[s.RomID] = append(m[s.RomID], s)
+				}
+				savesByRom = m
+				bulkSavesOK = true
+			}
+		}()
+		if m.cfg.SyncStates {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if allStates, stErr := m.client.ListStates(ctx, 0); stErr == nil {
+					m := make(map[int][]romm.StateSchema, len(allStates))
+					for _, st := range allStates {
+						m[st.RomID] = append(m[st.RomID], st)
+					}
+					statesByRom = m
+					bulkStatesOK = true
+				}
+			}()
+		}
+		wg.Wait()
+
+		type diffItem struct {
+			lr        store.LocalRom
+			needSave  bool
+			needState bool
+		}
+		var changed []diffItem
+		skipped := 0
+		for _, lr := range locals {
+			if synced[lr.RomID] {
+				continue
+			}
+			activeSlot := effectiveActiveSlot(lr, m.cfg.DefaultSaveSlot)
+			core := m.ActiveCoreFor(lr.PlatformDir, filepath.Base(lr.LocalPath), lr.CoreOverride)
+			needSave := !bulkSavesOK || m.romHasSaveDiff(lr, activeSlot, savesByRom[lr.RomID])
+			needState := m.cfg.SyncStates && (!bulkStatesOK || m.romHasStateDiff(lr, core, statesByRom[lr.RomID]))
+			if !needSave && !needState {
+				skipped++
+				continue
+			}
+			changed = append(changed, diffItem{lr: lr, needSave: needSave, needState: needState})
+		}
+		for i, item := range changed {
+			if onProgress != nil {
+				onProgress(fmt.Sprintf("Syncing %d/%d changed game(s)...", i+1, len(changed)))
+			}
+			res := m.syncRomSelective(ctx, item.lr.RomID, item.needSave, item.needState, bulkStatesOK, statesByRom[item.lr.RomID])
+			total.Merge(res)
+		}
+		if len(changed) == 0 && onProgress != nil {
+			onProgress(fmt.Sprintf("All %d games up to date", skipped))
+		}
+		log.Printf("SyncAll mode=diff total=%d changed=%d skipped=%d bulkSaves=%v bulkStates=%v up=%d dl=%d conflicts=%d errs=%d",
+			len(locals), len(changed), skipped, bulkSavesOK, bulkStatesOK, total.Uploaded, total.Downloaded, len(total.Conflicts), len(total.Errors))
 	}
 
 	// If a pending op references a file whose ROM was deleted locally, clear or record error.

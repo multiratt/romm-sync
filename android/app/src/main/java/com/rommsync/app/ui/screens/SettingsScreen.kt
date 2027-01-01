@@ -755,6 +755,14 @@ fun SettingsScreen(
                     }
                     item {
                         ChoiceRow(
+                            title = "Sync Method",
+                            current = config.syncMode.ifBlank { "diff" },
+                            options = listOf("diff" to "Diff (Fast)", "full" to "Full (All)"),
+                            onSelect = { onUpdateConfig(ConfigPatchDTO(syncMode = it)) },
+                        )
+                    }
+                    item {
+                        ChoiceRow(
                             title = "Conflict Policy",
                             current = config.syncPolicy,
                             options = listOf("newest_wins" to "Newest", "manual" to "Manual"),

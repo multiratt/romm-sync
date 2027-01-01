@@ -164,6 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingLaunchIntent: Intent? = null
     private var retriedBounceLaunch: Boolean = false
     private var lastOnlineCheckAtMs: Long = 0L
+    @Volatile private var initialProbeDone: Boolean = false
     private var lastRecentRefreshAtMs: Long = 0L
     private var lastUpdateCheckAtMs: Long = 0L
     private var periodicUpdateJob: Job? = null
@@ -182,7 +183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     val cur = _state.value
-                    if (cur.initialized && cur.config.isConfigured) {
+                    if (initialProbeDone && cur.initialized && cur.config.isConfigured) {
                         refreshOnlineAndDashboard(triggerReconnectSync = true)
                     }
                 }
@@ -290,30 +291,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // Render cached SQLite data immediately before hitting the network.
             refreshLocalLists()
-            refreshRecentGames(forceNetwork = false)
-            refreshOnlineAndDashboard()
-            if (_state.value.dashboard.online && _state.value.config.autoSyncOnStartup) {
-                var changed = false
-                runCatching {
-                    RommCoreRepository.refreshCatalog {}
+            if (_state.value.recentGames.isEmpty()) {
+                runCatching { RommCoreRepository.listRecentGamesCached(30) }
+                    .onSuccess { cached ->
+                        if (cached.isNotEmpty()) {
+                            _state.update { it.copy(recentGames = cached) }
+                        }
+                    }
+            }
+            // Perform a single cold-start connectivity probe without triggering reconnect sync.
+            runCatching { RommCoreRepository.checkOnline() }
+            lastOnlineCheckAtMs = System.currentTimeMillis()
+            initialProbeDone = true
+            val dash = runCatching { RommCoreRepository.getDashboard() }.getOrDefault(_state.value.dashboard)
+            val conflicts = runCatching { RommCoreRepository.listConflicts() }.getOrDefault(_state.value.conflicts)
+            _state.update { it.copy(dashboard = dash, conflicts = conflicts) }
+
+            // When Auto-Sync on App Start is OFF, stop here — do not hit catalog, BIOS, saves, or recent APIs.
+            if (!dash.online || !_state.value.config.autoSyncOnStartup) {
+                return@launch
+            }
+            var changed = false
+            runCatching {
+                RommCoreRepository.refreshCatalog {}
+                changed = true
+            }
+            if (_state.value.config.biosSyncMode != "off") {
+                runCatching { RommCoreRepository.smartSyncAllBios(_state.value.config.biosSyncMode) {} }
+            }
+            runCatching {
+                val res = RommCoreRepository.syncAll {}
+                if (res.conflicts.isNotEmpty() || res.uploaded > 0 || res.downloaded > 0) {
                     changed = true
                 }
-                if (_state.value.config.biosSyncMode != "off") {
-                    runCatching { RommCoreRepository.smartSyncAllBios(_state.value.config.biosSyncMode) {} }
-                }
-                runCatching {
-                    val res = RommCoreRepository.syncAll {}
-                    if (res.conflicts.isNotEmpty() || res.uploaded > 0 || res.downloaded > 0) {
-                        changed = true
-                    }
-                }
-                if (changed) {
-                    refreshLocalLists()
-                    refreshRecentGames(forceNetwork = true)
-                    refreshOnlineAndDashboard()
-                }
-            } else if (_state.value.dashboard.online) {
+            }
+            if (changed) {
+                refreshLocalLists()
                 refreshRecentGames(forceNetwork = true)
+                refreshOnlineAndDashboard()
             }
         }
     }
@@ -338,7 +353,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (status.changed || hadStaleOfflineBadge || syncedChanges) {
                     refreshLocalLists()
-                    refreshRecentGames(forceNetwork = syncedChanges || status.changed)
+                    if (syncedChanges || _state.value.activeTab == RootTab.RECENT) {
+                        refreshRecentGames(forceNetwork = true)
+                    }
                 }
             }
         }
@@ -844,7 +861,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         if (sessionId == null) {
             val cur = _state.value
-            if (cur.initialized && cur.config.isConfigured) {
+            if (initialProbeDone && cur.initialized && cur.config.isConfigured) {
                 if (!cur.dashboard.online || System.currentTimeMillis() - lastOnlineCheckAtMs > 15_000L) {
                     refreshOnlineAndDashboard(triggerReconnectSync = true)
                 }
@@ -1982,6 +1999,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "auto_sync_on_startup=${cfg.autoSyncOnStartup}",
                     "auto_sync_on_reconnect=${cfg.autoSyncOnReconnect}",
                     "auto_sync_on_play=${cfg.autoSyncOnPlay}",
+                    "sync_mode=${cfg.syncMode}",
                     "sync_states=${cfg.syncStates}",
                     "extract_archives=${cfg.extractArchives}",
                     "default_save_slot=${cfg.defaultSaveSlot}",

@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -798,9 +799,61 @@ func (m *Manager) ReplaceServerBIOSWithLocal(ctx context.Context, entry BIOSEntr
 	return m.UploadSingleBIOSToServer(ctx, entry)
 }
 
+func computeLocalBIOSFingerprint(biosDir string) string {
+	var parts []string
+	_ = filepath.WalkDir(biosDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, rErr := filepath.Rel(biosDir, path)
+		if rErr != nil {
+			rel = d.Name()
+		}
+		fi, sErr := d.Info()
+		if sErr != nil {
+			return nil
+		}
+		parts = append(parts, fmt.Sprintf("%s|%d|%d", filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixNano()))
+		return nil
+	})
+	sort.Strings(parts)
+	h := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(h[:])
+}
+
+func computeServerBIOSFingerprint(fwList []romm.Firmware) string {
+	parts := make([]string, 0, len(fwList))
+	for _, fw := range fwList {
+		ts := fw.UpdatedAt
+		if ts.IsZero() {
+			ts = fw.CreatedAt
+		}
+		parts = append(parts, fmt.Sprintf("%d|%s|%s|%d|%s", fw.ID, fw.FileName, strings.ToLower(strings.TrimSpace(fw.MD5Hash)), fw.FileSizeBytes, ts.UTC().Format(time.RFC3339)))
+	}
+	sort.Strings(parts)
+	h := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(h[:])
+}
+
 func (m *Manager) SmartSyncAllBIOS(ctx context.Context, mode string, onProgress func(string)) (downloaded, uploaded, skipped int, errs []string) {
 	if strings.EqualFold(strings.TrimSpace(mode), "off") {
 		return 0, 0, 0, nil
+	}
+	diffMode := m.cfg.SyncMode != "full"
+	var preFP string
+	if diffMode && m.client != nil && m.store != nil {
+		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		fwList, fwErr := m.client.GetFirmware(pctx, 0)
+		cancel()
+		if fwErr == nil {
+			localFP := computeLocalBIOSFingerprint(m.cfg.BIOSDir)
+			srvFP := computeServerBIOSFingerprint(fwList)
+			preFP = fmt.Sprintf("%s|%s|%s", strings.ToLower(strings.TrimSpace(mode)), srvFP, localFP)
+			if prev, gErr := m.store.GetSyncMeta("bios_sync_fp"); gErr == nil && prev != "" && prev == preFP {
+				log.Printf("SmartSyncAllBIOS diff: unchanged (skipped) mode=%s", mode)
+				return 0, 0, 0, nil
+			}
+		}
 	}
 	entries, err := m.BuildBIOSCatalog(ctx, true)
 	if err != nil {
@@ -864,6 +917,21 @@ func (m *Manager) SmartSyncAllBIOS(ctx context.Context, mode string, onProgress 
 			}
 		default:
 			skipped++
+		}
+	}
+	if diffMode && len(errs) == 0 && m.client != nil && m.store != nil {
+		localFP := computeLocalBIOSFingerprint(m.cfg.BIOSDir)
+		postFP := preFP
+		if downloaded > 0 || uploaded > 0 || postFP == "" {
+			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			fwList, fwErr := m.client.GetFirmware(pctx, 0)
+			cancel()
+			if fwErr == nil {
+				postFP = fmt.Sprintf("%s|%s|%s", strings.ToLower(strings.TrimSpace(mode)), computeServerBIOSFingerprint(fwList), localFP)
+			}
+		}
+		if postFP != "" {
+			_ = m.store.SetSyncMeta("bios_sync_fp", postFP)
 		}
 	}
 	log.Printf("SmartSyncAllBIOS mode=%s entries=%d dl=%d up=%d skip=%d errs=%v", mode, len(entries), downloaded, uploaded, skipped, errs)

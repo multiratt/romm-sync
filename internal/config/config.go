@@ -43,6 +43,7 @@ type Config struct {
 	AutoSyncBIOSOnStartup bool   `json:"auto_sync_bios_on_startup"`
 	AutoSyncOnReconnect   bool   `json:"auto_sync_on_reconnect"`
 	AutoSyncOnPlay      bool   `json:"auto_sync_on_play"`
+	SyncMode            string `json:"sync_mode"`   // "diff" | "full"
 	SyncPolicy          string `json:"sync_policy"` // "newest_wins" | "manual"
 	SaveMode            string `json:"save_mode"`   // "both" | "srm_only"
 	SyncStates          bool   `json:"sync_states"`
@@ -122,6 +123,7 @@ func Default(appDir string) *Config {
 		AutoSyncBIOSOnStartup: true,
 		AutoSyncOnReconnect:   true,
 		AutoSyncOnPlay:      true,
+		SyncMode:            "diff",
 		SyncPolicy:          "newest_wins",
 		SaveMode:            "both",
 		SyncStates:          true,
@@ -201,6 +203,9 @@ func (c *Config) normalize() {
 	case "save", "latest_state_all", "latest_state_local":
 	default:
 		c.PlayButtonMode = "save"
+	}
+	if c.SyncMode != "full" {
+		c.SyncMode = "diff"
 	}
 	if c.SyncPolicy != "manual" {
 		c.SyncPolicy = "newest_wins"

@@ -333,6 +333,11 @@ CREATE TABLE IF NOT EXISTS pending_sessions (
 	duration_ms INTEGER NOT NULL,
 	created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sync_meta (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite schema: %w", err)
@@ -1118,4 +1123,40 @@ FROM pending_sessions ORDER BY id ASC`)
 func (s *Store) DeletePendingPlaySession(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM pending_sessions WHERE id = ?`, id)
 	return err
+}
+
+func (s *Store) GetSyncMeta(key string) (string, error) {
+	var val string
+	err := s.db.QueryRow(`SELECT value FROM sync_meta WHERE key = ?`, key).Scan(&val)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return val, nil
+}
+
+func (s *Store) SetSyncMeta(key, value string) error {
+	_, err := s.db.Exec(`
+INSERT INTO sync_meta (key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) CountRomsByPlatform() (map[int]int, error) {
+	rows, err := s.db.Query(`SELECT platform_id, COUNT(*) FROM roms GROUP BY platform_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]int{}
+	for rows.Next() {
+		var pid, cnt int
+		if err := rows.Scan(&pid, &cnt); err != nil {
+			return nil, err
+		}
+		out[pid] = cnt
+	}
+	return out, rows.Err()
 }
