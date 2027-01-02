@@ -872,6 +872,12 @@ func (m *Manager) PollExternalSession(ctx context.Context, sessionID string) (Po
 // FinishExternalSession cleans up staged auto-state backups, runs final save/state sync,
 // and always records the play session for accurate Recent Play device attribution.
 func (m *Manager) FinishExternalSession(ctx context.Context, sessionID string) (*LaunchOutcome, error) {
+	return m.FinishExternalSessionWithOpts(ctx, sessionID, false)
+}
+
+// FinishExternalSessionWithOpts cleans up staged backups and diffs changed files; when deferSync
+// is true, all network work is skipped and changed files/play session are queued for background sync.
+func (m *Manager) FinishExternalSessionWithOpts(ctx context.Context, sessionID string, deferSync bool) (*LaunchOutcome, error) {
 	m.mu.Lock()
 	sess := m.activeSessions[sessionID]
 	delete(m.activeSessions, sessionID)
@@ -938,7 +944,10 @@ func (m *Manager) FinishExternalSession(ctx context.Context, sessionID string) (
 	playEnd := time.Now().UTC()
 	_ = m.store.TouchRomPlayed(sess.rom.ID)
 
-	online, _ := m.CheckOnline(ctx)
+	online := false
+	if !deferSync {
+		online, _ = m.CheckOnline(ctx)
+	}
 	outcome := &LaunchOutcome{
 		Offline:       !online,
 		EffectiveCore: sess.core,
@@ -950,7 +959,7 @@ func (m *Manager) FinishExternalSession(ctx context.Context, sessionID string) (
 	}
 
 	// Always record play session so Recent Play latest device attribution stays accurate (v0.3.6 parity).
-	m.RecordPlaySession(ctx, sess.rom.ID, sess.activeSlot, sess.startTime, playEnd, online)
+	m.RecordPlaySession(ctx, sess.rom.ID, sess.activeSlot, sess.startTime, playEnd, online && !deferSync)
 
 	// Restore any in-place decompressed RZIP saves if unmodified during gameplay so
 	// original compressed MD5 stays intact and avoids false uploads.
@@ -1014,9 +1023,9 @@ func (m *Manager) FinishExternalSession(ctx context.Context, sessionID string) (
 	}
 
 	paths := m.Paths()
-	if m.cfg.AutoSyncOnPlay {
+	if deferSync || m.cfg.AutoSyncOnPlay {
 		if len(changedSaves) > 0 {
-			if online {
+			if !deferSync && online {
 				res := SyncSavesForRom(ctx, m.client, m.store, sess.rom, sess.lr, sess.core, SaveSyncConfig{
 					DeviceID: m.cfg.DeviceID, DeviceName: m.cfg.DeviceName,
 					DefaultSlot: m.cfg.DefaultSaveSlot, BackupKeepCount: m.cfg.BackupKeepCount,
@@ -1035,7 +1044,7 @@ func (m *Manager) FinishExternalSession(ctx context.Context, sessionID string) (
 		}
 
 		if len(changedStates) > 0 && m.cfg.SyncStates {
-			if online {
+			if !deferSync && online {
 				stRes := SyncStatesForRom(ctx, m.client, m.store, sess.rom, sess.lr, sess.core, StateSyncConfig{
 					DeviceID: m.cfg.DeviceID, DeviceName: m.cfg.DeviceName,
 					BackupKeepCount: m.cfg.BackupKeepCount, ForceNoBIOS: sess.usedHLE,

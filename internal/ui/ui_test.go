@@ -266,8 +266,27 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	if len(syncItems) != 10 || syncItems[0].id != "auto_sync_startup" || syncItems[1].id != "auto_sync_reconnect" || syncItems[2].id != "auto_sync_play" || syncItems[3].id != "sync_mode" || syncItems[4].id != "conflict_policy" {
 		t.Fatalf("unexpected Sync tab items: %+v", syncItems)
 	}
+	if syncItems[2].label != "Auto-Sync After Exit Game" {
+		t.Fatalf("expected Auto-Sync After Exit Game label, got %q", syncItems[2].label)
+	}
 	if syncItems[3].val != "Diff (Fast)" {
 		t.Fatalf("expected default Sync Method to be Diff (Fast), got %q", syncItems[3].val)
+	}
+	if syncItems[6].id != "backup_keep" || syncItems[6].val != "Keep 3" {
+		t.Fatalf("expected default Backup Retention Keep 3, got %+v", syncItems[6])
+	}
+	app.settings.cursor = 6
+	app.handleSettings(ActionConfirm) // 3 -> 5
+	if app.cfg.BackupKeepCount != 5 {
+		t.Fatalf("expected 3->5, got %d", app.cfg.BackupKeepCount)
+	}
+	app.handleSettings(ActionConfirm) // 5 -> 1
+	if app.cfg.BackupKeepCount != 1 {
+		t.Fatalf("expected 5->1, got %d", app.cfg.BackupKeepCount)
+	}
+	app.handleSettings(ActionConfirm) // 1 -> 3
+	if app.cfg.BackupKeepCount != 3 {
+		t.Fatalf("expected 1->3, got %d", app.cfg.BackupKeepCount)
 	}
 	for _, it := range syncItems {
 		if it.label == "Auto-Sync Mode" {
@@ -526,6 +545,40 @@ func TestHomeGridAndListNavigationAndMultiResRender(t *testing.T) {
 	if app.detail.cursor != 1 {
 		t.Fatalf("expected detail cursor clamped at 1, got %d", app.detail.cursor)
 	}
+
+	// Verify Home Settings tile has no OPEN badge and platform tile switches QUEUE <-> LOCAL.
+	app.home.platforms = []store.Platform{
+		{ID: 1, Slug: "gba", Name: "GBA", RomCount: 5, LocalCount: 1, PendingCount: 2},
+	}
+	homeTiles := app.buildHomeTiles()
+	var gbaTile, setTile homeTile
+	for _, tl := range homeTiles {
+		if tl.plat.ID == 1 {
+			gbaTile = tl
+		}
+		if tl.isSet {
+			setTile = tl
+		}
+	}
+	if setTile.badge != "" {
+		t.Fatalf("expected Settings tile badge empty, got %q", setTile.badge)
+	}
+	if gbaTile.badge != "2 QUEUE" || !gbaTile.badgeWarn || gbaTile.badgeOk {
+		t.Fatalf("expected 2 QUEUE warning badge, got %+v", gbaTile)
+	}
+	app.home.platforms[0].PendingCount = 0
+	for _, tl := range app.buildHomeTiles() {
+		if tl.plat.ID == 1 {
+			if tl.badge != "1 LOCAL" || !tl.badgeOk || tl.badgeWarn {
+				t.Fatalf("expected 1 LOCAL ok badge after queue cleared, got %+v", tl)
+			}
+		}
+	}
+	// Render header with bgSyncing=true to verify SYNCING pill renders without panicking.
+	app.mu.Lock()
+	app.bgSyncing = true
+	app.mu.Unlock()
+	app.drawHeader("RomM-Sync")
 }
 
 func TestStartupSyncDisabledDoesNotTriggerOnColdStart(t *testing.T) {

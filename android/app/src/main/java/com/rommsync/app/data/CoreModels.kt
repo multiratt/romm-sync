@@ -23,7 +23,7 @@ data class ConfigDTO(
     @SerialName("save_mode") val saveMode: String = "both",
     @SerialName("sync_states") val syncStates: Boolean = true,
     @SerialName("extract_archives") val extractArchives: Boolean = true,
-    @SerialName("backup_keep_count") val backupKeepCount: Int = 10,
+    @SerialName("backup_keep_count") val backupKeepCount: Int = 3,
     @SerialName("default_save_slot") val defaultSaveSlot: String = "autosave",
     @SerialName("play_button_mode") val playButtonMode: String = "save",
     @SerialName("bios_compat_mode") val biosCompatMode: String = "hle",
@@ -93,6 +93,7 @@ data class PlatformDTO(
     val name: String = "",
     @SerialName("rom_count") val romCount: Int = 0,
     @SerialName("downloaded_count") val downloadedCount: Int = 0,
+    @SerialName("pending_count") val pendingCount: Int = 0,
 )
 
 @Serializable

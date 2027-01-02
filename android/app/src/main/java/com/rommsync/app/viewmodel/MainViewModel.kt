@@ -124,6 +124,7 @@ data class AppUiState(
     val raMenuScale: String = "",
     val activeSessionId: String? = null,
     val activeSessionRomId: Int = 0,
+    val isBackgroundSyncing: Boolean = false,
     val missingStateError: MissingStateErrorDTO? = null,
     val sessionDiagAlert: SessionDiagAlert? = null,
     val raConfigFiles: List<RetroArchConfigFileDTO> = emptyList(),
@@ -165,6 +166,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var retriedBounceLaunch: Boolean = false
     private var lastOnlineCheckAtMs: Long = 0L
     @Volatile private var initialProbeDone: Boolean = false
+    private var bgSyncRunning: Boolean = false
+    private var bgSyncPending: Boolean = false
     private var lastRecentRefreshAtMs: Long = 0L
     private var lastUpdateCheckAtMs: Long = 0L
     private var periodicUpdateJob: Job? = null
@@ -825,7 +828,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         activeSessionRomId = romId,
                     )
                 }
-                GameSessionSyncService.start(ctx, spec.sessionId, spec.romName)
+                // Mid-game live polling is intentionally disabled: changes sync in background after exit.
                 ctx.startActivity(intent)
             } catch (err: Throwable) {
                 pendingLaunchIntent = null
@@ -907,20 +910,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeSessionLaunchedAtMs = 0L
         pendingLaunchIntent = null
         retriedBounceLaunch = false
-        _state.update { it.copy(activeSessionId = null, busyMessage = "Finishing session & syncing...") }
+        _state.update { it.copy(activeSessionId = null) }
         viewModelScope.launch {
             runCatching {
-                val out = RommCoreRepository.finishActiveSession(sessionId)
-                refreshLists()
-                refreshRequiredCores(silent = true)
+                // Defer network sync so returning from RetroArch is instant with no blocking popup.
+                val out = RommCoreRepository.finishActiveSessionDeferred(sessionId)
+                refreshLocalLists()
                 if (romId > 0) openGameDetail(romId, pushRoute = false)
-                val summary = when {
-                    out.coreMissing -> out.diagMessage.ifBlank { "RetroArch core missing" }
-                    out.stateLoadFailed -> out.diagMessage.ifBlank { "Save state failed to load" }
-                    out.offline -> "Offline session saved (${out.queued} queued)"
-                    out.errors.isNotEmpty() -> "Session synced with warnings: ${out.errors.first()}"
-                    else -> "Session synced"
-                }
                 val diagAlert = if (out.stateLoadFailed || out.coreMissing) {
                     SessionDiagAlert(
                         romId = romId,
@@ -928,15 +924,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         stateSlotKey = lastLaunchStateSlotKey,
                         stateLoadFailed = out.stateLoadFailed,
                         coreMissing = out.coreMissing,
-                        message = out.diagMessage.ifBlank { summary },
+                        message = out.diagMessage.ifBlank { "RetroArch session issue detected" },
                         suggestedCores = out.suggestedCores,
                     )
                 } else {
                     null
                 }
-                _state.update { it.copy(busyMessage = null, snackbarMessage = summary, sessionDiagAlert = diagAlert) }
+                if (diagAlert != null) {
+                    _state.update { it.copy(sessionDiagAlert = diagAlert) }
+                }
+                val dashNow = runCatching { RommCoreRepository.getDashboard() }.getOrDefault(_state.value.dashboard)
+                _state.update { it.copy(dashboard = dashNow) }
+                if (_state.value.config.autoSyncOnPlay && (out.queued > 0 || dashNow.pendingCount > 0)) {
+                    startBackgroundQueueSync(romId)
+                } else if (out.queued > 0) {
+                    _state.update { it.copy(snackbarMessage = "Queued ${out.queued} save/state change(s)") }
+                }
+                refreshRequiredCores(silent = true)
             }.onFailure { err ->
-                _state.update { it.copy(busyMessage = null, snackbarMessage = "Post-play sync error: ${err.message}") }
+                _state.update { it.copy(snackbarMessage = "Post-play queue error: ${err.message}") }
+            }
+        }
+    }
+
+    private fun startBackgroundQueueSync(focusRomId: Int = 0) {
+        if (bgSyncRunning) {
+            bgSyncPending = true
+            return
+        }
+        bgSyncRunning = true
+        _state.update { it.copy(isBackgroundSyncing = true) }
+        viewModelScope.launch {
+            try {
+                while (true) {
+                    bgSyncPending = false
+                    val res = runCatching { RommCoreRepository.flushPendingQueue() }
+                    refreshLocalLists()
+                    refreshRecentGames(forceNetwork = false)
+                    if (focusRomId > 0) {
+                        val activeRoute = _state.value.backStack.lastOrNull()
+                        if (activeRoute is SubRoute.GameDetail && activeRoute.romId == focusRomId) {
+                            openGameDetail(focusRomId, pushRoute = false)
+                        } else if (activeRoute is SubRoute.ManageSavesStates && activeRoute.romId == focusRomId) {
+                            refreshSaveStateCatalogs(focusRomId)
+                        }
+                    }
+                    res.onSuccess { syncRes ->
+                        when {
+                            syncRes.conflicts.isNotEmpty() -> {
+                                _state.update { it.copy(snackbarMessage = "${syncRes.conflicts.size} sync conflict(s) detected") }
+                            }
+                            syncRes.errors.isNotEmpty() -> {
+                                _state.update { it.copy(snackbarMessage = "Queue sync error: ${syncRes.errors.first()}") }
+                            }
+                        }
+                    }.onFailure { err ->
+                        _state.update { it.copy(snackbarMessage = "Queue sync error: ${err.message}") }
+                    }
+                    if (!bgSyncPending) break
+                }
+            } finally {
+                bgSyncRunning = false
+                bgSyncPending = false
+                _state.update { it.copy(isBackgroundSyncing = false) }
             }
         }
     }

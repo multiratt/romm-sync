@@ -141,10 +141,7 @@ func (a *App) settingsItems() []settingItem {
 		}
 		return "OFF"
 	}
-	bk := "Unlimited"
-	if a.cfg.BackupKeepCount > 0 {
-		bk = fmt.Sprintf("Keep %d", a.cfg.BackupKeepCount)
-	}
+	bk := fmt.Sprintf("Keep %d", a.cfg.BackupKeepCount)
 	a.mu.Lock()
 	pend := a.pendingCnt
 	a.mu.Unlock()
@@ -250,7 +247,7 @@ func (a *App) settingsItems() []settingItem {
 		return []settingItem{
 			{id: "auto_sync_startup", label: "Auto-Sync on App Start", val: boolTxt(a.cfg.AutoSyncOnStartup)},
 			{id: "auto_sync_reconnect", label: "Auto-Sync on Reconnect", val: boolTxt(a.cfg.AutoSyncOnReconnect)},
-			{id: "auto_sync_play", label: "Auto-Sync While Playing", val: boolTxt(a.cfg.AutoSyncOnPlay)},
+			{id: "auto_sync_play", label: "Auto-Sync After Exit Game", val: boolTxt(a.cfg.AutoSyncOnPlay)},
 			{id: "sync_mode", label: "Sync Method", val: syncModeVal},
 			{id: "conflict_policy", label: "Conflict Resolution", val: conflictVal},
 			{id: "save_mode", label: "Cross-Device Save Mode", val: saveModeVal},
@@ -551,14 +548,12 @@ func (a *App) activateSettingByID(id string) {
 		a.cfg.ExtractArchives = !a.cfg.ExtractArchives
 	case "backup_keep":
 		switch a.cfg.BackupKeepCount {
-		case 5:
-			a.cfg.BackupKeepCount = 10
-		case 10:
-			a.cfg.BackupKeepCount = 15
-		case 15:
-			a.cfg.BackupKeepCount = 0
-		default:
+		case 1:
+			a.cfg.BackupKeepCount = 3
+		case 3:
 			a.cfg.BackupKeepCount = 5
+		default:
+			a.cfg.BackupKeepCount = 1
 		}
 	case "skip_tls":
 		a.cfg.InsecureSkipVerify = !a.cfg.InsecureSkipVerify

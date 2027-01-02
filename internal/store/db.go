@@ -23,8 +23,9 @@ type Platform struct {
 	Name       string `json:"name"`
 	RocknixDir string `json:"rocknix_dir"`
 	RomCount   int    `json:"rom_count"`
-	UpdatedAt  string `json:"updated_at"`
-	LocalCount int    `json:"local_count,omitempty"`
+	UpdatedAt    string `json:"updated_at"`
+	LocalCount   int    `json:"local_count,omitempty"`
+	PendingCount int    `json:"pending_count,omitempty"`
 }
 
 type RomFileInfo struct {
@@ -446,7 +447,8 @@ func (s *Store) PruneRemovedRomsForPlatform(platformID int, activeRomIDs []int) 
 func (s *Store) ListPlatforms() ([]Platform, error) {
 	rows, err := s.db.Query(`
 SELECT p.id, p.slug, p.fs_slug, p.name, p.rocknix_dir, p.rom_count, p.updated_at,
-       COUNT(lr.rom_id) AS local_count
+       COUNT(lr.rom_id) AS local_count,
+       (SELECT COUNT(*) FROM pending_ops po JOIN roms r2 ON r2.id = po.rom_id WHERE r2.platform_id = p.id) AS pending_count
 FROM platforms p
 LEFT JOIN roms r ON r.platform_id = p.id
 LEFT JOIN local_roms lr ON lr.rom_id = r.id
@@ -460,7 +462,7 @@ ORDER BY LOWER(p.name) ASC`)
 	var out []Platform
 	for rows.Next() {
 		var p Platform
-		if err := rows.Scan(&p.ID, &p.Slug, &p.FSSlug, &p.Name, &p.RocknixDir, &p.RomCount, &p.UpdatedAt, &p.LocalCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.FSSlug, &p.Name, &p.RocknixDir, &p.RomCount, &p.UpdatedAt, &p.LocalCount, &p.PendingCount); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -472,9 +474,10 @@ func (s *Store) GetPlatformByID(id int) (*Platform, error) {
 	var p Platform
 	err := s.db.QueryRow(`
 SELECT p.id, p.slug, p.fs_slug, p.name, p.rocknix_dir, p.rom_count, p.updated_at,
-       (SELECT COUNT(*) FROM roms r JOIN local_roms lr ON lr.rom_id = r.id WHERE r.platform_id = p.id)
+       (SELECT COUNT(*) FROM roms r JOIN local_roms lr ON lr.rom_id = r.id WHERE r.platform_id = p.id),
+       (SELECT COUNT(*) FROM pending_ops po JOIN roms r2 ON r2.id = po.rom_id WHERE r2.platform_id = p.id)
 FROM platforms p WHERE p.id = ?`, id).Scan(
-		&p.ID, &p.Slug, &p.FSSlug, &p.Name, &p.RocknixDir, &p.RomCount, &p.UpdatedAt, &p.LocalCount,
+		&p.ID, &p.Slug, &p.FSSlug, &p.Name, &p.RocknixDir, &p.RomCount, &p.UpdatedAt, &p.LocalCount, &p.PendingCount,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil

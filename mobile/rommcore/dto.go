@@ -93,6 +93,7 @@ type PlatformDTO struct {
 	Name            string `json:"name"`
 	RomCount        int    `json:"rom_count"`
 	DownloadedCount int    `json:"downloaded_count"`
+	PendingCount    int    `json:"pending_count"`
 }
 
 type RomSummaryDTO struct {

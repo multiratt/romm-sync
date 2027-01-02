@@ -744,7 +744,7 @@ fun SettingsScreen(
                         }
                     }
                     item {
-                        SwitchRow("Auto-Sync on Play", "Sync before launch, live during play, and after exit", config.autoSyncOnPlay) {
+                        SwitchRow("Auto-Sync After Exit Game", "Sync changed saves, states, and queued items in background after exiting a game", config.autoSyncOnPlay) {
                             onUpdateConfig(ConfigPatchDTO(autoSyncOnPlay = it))
                         }
                     }
@@ -775,6 +775,20 @@ fun SettingsScreen(
                             current = config.saveMode,
                             options = listOf("both" to "Save + State", "srm_only" to "SRM Only"),
                             onSelect = { onUpdateConfig(ConfigPatchDTO(saveMode = it)) },
+                        )
+                    }
+                    item {
+                        ChoiceRow(
+                            title = "Backup Retention",
+                            current = config.backupKeepCount.let {
+                                when {
+                                    it <= 1 -> "1"
+                                    it <= 3 -> "3"
+                                    else -> "5"
+                                }
+                            },
+                            options = listOf("1" to "Keep 1", "3" to "Keep 3", "5" to "Keep 5"),
+                            onSelect = { onUpdateConfig(ConfigPatchDTO(backupKeepCount = it.toInt())) },
                         )
                     }
                     item {

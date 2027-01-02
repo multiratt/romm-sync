@@ -128,7 +128,7 @@ func Default(appDir string) *Config {
 		SaveMode:            "both",
 		SyncStates:          true,
 		ExtractArchives:     true,
-		BackupKeepCount:     10,
+		BackupKeepCount:     3,
 		DefaultSaveSlot:     DefaultSaveSlot,
 		PlayButtonMode:      "save",
 		BIOSCompatMode:      "auto",
@@ -246,8 +246,15 @@ func (c *Config) normalize() {
 	if c.CustomMenuKeycode < 0 {
 		c.CustomMenuKeycode = 0
 	}
-	if c.BackupKeepCount < 0 {
-		c.BackupKeepCount = 0
+	switch {
+	case c.BackupKeepCount <= 0:
+		c.BackupKeepCount = 3
+	case c.BackupKeepCount == 1:
+		c.BackupKeepCount = 1
+	case c.BackupKeepCount <= 3:
+		c.BackupKeepCount = 3
+	default:
+		c.BackupKeepCount = 5
 	}
 	// Log max size is fixed to 2 MB (DefaultLogMaxSizeKB).
 	c.LogMaxSizeKB = DefaultLogMaxSizeKB

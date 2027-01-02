@@ -118,6 +118,8 @@ type App struct {
 	toastUntil     time.Time
 	toastColor     color.RGBA
 	pendingCnt     int
+	bgSyncing      bool
+	bgSyncPending  bool
 	imgCache       map[string]image.Image
 	inFlightCovers map[int]bool
 	coverSem       chan struct{}
@@ -128,10 +130,11 @@ type App struct {
 	dirty          bool
 
 	// Thread-safe UI transitions requested by background goroutines
-	pendingPop           bool
-	pendingOpenConflicts bool
-	pendingRefreshHome   bool
-	conflictPrompt       bool
+	pendingPop               bool
+	pendingOpenConflicts     bool
+	pendingRefreshHome       bool
+	pendingRefreshActiveView bool
+	conflictPrompt           bool
 	conflictPromptCount  int
 	conflictPromptDetail string
 
@@ -442,10 +445,11 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 		}
 	}
 
+	req.DeferPostExitSync = true
 	outcome, err := a.mgr.LaunchWithSync(context.Background(), req)
 	a.refreshPendingCount()
 	a.reloadHome()
-	if a.detail.rom != nil {
+	if a.detail != nil && a.detail.rom != nil {
 		a.openDetail(a.detail.rom.ID, false)
 	}
 	if a.screen == ScreenStates && a.states != nil {
@@ -502,7 +506,11 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 	case outcome.Result.UserQuitNoSave:
 		a.showToast("Quit game (no save/sync)", colMuted, 2*time.Second)
 	case outcome.Queued > 0:
-		a.showToast(fmt.Sprintf("%sOffline: queued %d save/state change(s)", corePrefix, outcome.Queued), colWarn, 4*time.Second)
+		if a.cfg.AutoSyncOnPlay {
+			a.startBackgroundQueueSync()
+		} else {
+			a.showToast(fmt.Sprintf("%sQueued %d save/state change(s)", corePrefix, outcome.Queued), colWarn, 3*time.Second)
+		}
 	case len(outcome.SyncResult.Conflicts) > 0:
 		a.notifyConflicts(outcome.SyncResult.Conflicts)
 	case len(outcome.SyncResult.Errors) > 0:
@@ -514,8 +522,55 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 	case outcome.Offline:
 		a.showToast("Played offline (no changes)", colMuted, 2*time.Second)
 	default:
+		if a.cfg.AutoSyncOnPlay {
+			if pend, _ := a.store.CountPendingOps(); pend > 0 {
+				a.startBackgroundQueueSync()
+				return
+			}
+		}
 		a.showToast("Returned from game", colSuccess, 2*time.Second)
 	}
+}
+
+func (a *App) startBackgroundQueueSync() {
+	a.mu.Lock()
+	if a.bgSyncing {
+		a.bgSyncPending = true
+		a.mu.Unlock()
+		return
+	}
+	a.bgSyncing = true
+	a.dirty = true
+	a.mu.Unlock()
+
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			res := a.mgr.SyncPendingQueue(ctx)
+			cancel()
+			a.refreshPendingCount()
+
+			a.mu.Lock()
+			a.pendingRefreshHome = true
+			a.pendingRefreshActiveView = true
+			again := a.bgSyncPending
+			a.bgSyncPending = false
+			if !again {
+				a.bgSyncing = false
+			}
+			a.dirty = true
+			a.mu.Unlock()
+
+			if len(res.Conflicts) > 0 {
+				a.notifyConflicts(res.Conflicts)
+			} else if len(res.Errors) > 0 {
+				a.showToast("Queue sync error: "+res.Errors[0], colDanger, 4*time.Second)
+			}
+			if !again {
+				return
+			}
+		}
+	}()
 }
 
 func (a *App) probeAndMaybeSync(startup bool) {
@@ -617,9 +672,11 @@ func (a *App) drainPendingNav() {
 	a.mu.Lock()
 	doPop := a.pendingPop
 	doRefreshHome := a.pendingRefreshHome
+	doRefreshActive := a.pendingRefreshActiveView
 	doOpenConflicts := a.pendingOpenConflicts
 	a.pendingPop = false
 	a.pendingRefreshHome = false
+	a.pendingRefreshActiveView = false
 	a.pendingOpenConflicts = false
 	a.mu.Unlock()
 
@@ -630,6 +687,17 @@ func (a *App) drainPendingNav() {
 		}
 		if a.search != nil {
 			a.reloadSearch(false)
+		}
+	}
+	if doRefreshActive {
+		if a.screen == ScreenDetail && a.detail != nil && a.detail.rom != nil {
+			a.openDetail(a.detail.rom.ID, false)
+		}
+		if a.screen == ScreenStates && a.states != nil {
+			a.refreshStatesList()
+		}
+		if a.screen == ScreenSaves && a.saves != nil {
+			a.refreshSavesList()
 		}
 	}
 	if doPop {
@@ -1217,8 +1285,9 @@ func (a *App) drawHeader(title string) {
 	conflicts := len(a.mgr.Conflicts())
 	a.mu.Lock()
 	pend := a.pendingCnt
+	bgSyncing := a.bgSyncing
 	a.mu.Unlock()
-	compactBadges := c.W <= 680 && (conflicts > 0 || pend > 0)
+	compactBadges := c.W <= 680 && (conflicts > 0 || pend > 0 || bgSyncing)
 	if conflicts > 0 {
 		label := fmt.Sprintf("CONFLICT %d", conflicts)
 		if compactBadges {
@@ -1227,6 +1296,16 @@ func (a *App) drawHeader(title string) {
 		tw := a.fonts.MeasureWidth(label, 11, true) + 14
 		x -= tw
 		c.DrawPill(x, 12, label, colDanger, colText, 11)
+		x -= 6
+	}
+	if bgSyncing {
+		label := "SYNCING"
+		if compactBadges {
+			label = "SYNC..."
+		}
+		tw := a.fonts.MeasureWidth(label, 11, true) + 14
+		x -= tw
+		c.DrawPill(x, 12, label, colCardSel, colAccent, 11)
 		x -= 6
 	}
 	if pend > 0 {

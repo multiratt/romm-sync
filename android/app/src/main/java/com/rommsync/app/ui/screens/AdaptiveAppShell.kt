@@ -516,6 +516,7 @@ fun AdaptiveAppShell(
                     showBattery = ui.config.showHeaderBattery,
                     onSyncClick = { vm.syncNow() },
                     onConflictsClick = { vm.openConflicts() },
+                    isSyncing = ui.isBackgroundSyncing,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 contentBody()

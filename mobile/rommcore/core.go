@@ -601,6 +601,7 @@ func (e *Engine) ListPlatformsJSON() (string, error) {
 			Name:            p.Name,
 			RomCount:        p.RomCount,
 			DownloadedCount: p.LocalCount,
+			PendingCount:    p.PendingCount,
 		})
 	}
 	return marshalJSON(out)
@@ -1455,9 +1456,17 @@ func (e *Engine) PollActiveSessionJSON(sessionID string) (string, error) {
 }
 
 func (e *Engine) FinishActiveSessionJSON(sessionID string) (string, error) {
+	return e.finishActiveSession(sessionID, false)
+}
+
+func (e *Engine) FinishActiveSessionDeferredJSON(sessionID string) (string, error) {
+	return e.finishActiveSession(sessionID, true)
+}
+
+func (e *Engine) finishActiveSession(sessionID string, deferSync bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	out, err := e.mgr.FinishExternalSession(ctx, sessionID)
+	out, err := e.mgr.FinishExternalSessionWithOpts(ctx, sessionID, deferSync)
 	if err != nil {
 		return "", err
 	}
@@ -1477,6 +1486,13 @@ func (e *Engine) FinishActiveSessionJSON(sessionID string) (string, error) {
 		res.SuggestedCores = out.SessionDiag.SuggestedCores
 	}
 	return marshalJSON(res)
+}
+
+func (e *Engine) FlushPendingQueueJSON() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	res := e.mgr.SyncPendingQueue(ctx)
+	return marshalJSON(fromSyncResult(res))
 }
 
 func (e *Engine) ListRequiredCoresJSON() (string, error) {

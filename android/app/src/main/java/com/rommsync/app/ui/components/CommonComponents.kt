@@ -63,13 +63,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-fun badgeColor(label: String): Color = when (label.uppercase()) {
-    "SYNC", "SYNCED", "MATCH", "IN RETROARCH", "IN RA", "READY", "UP TO DATE", "NOT REQUIRED" -> RommColors.BadgeSync
-    "SERVER", "SERVER ONLY", "SERVER NEWER", "DOWNLOADED", "CLOUD", "UPDATE" -> RommColors.BadgeServer
-    "LOCAL", "LOCAL ONLY", "LOCAL NEWER", "VER DIFF", "PARTIAL", "HLE FALLBACK", "UNVERIFIED" -> RommColors.BadgeLocal
-    "QUEUE", "QUEUED" -> RommColors.BadgeQueue
-    "CONFLICT", "MISSING", "BIOS DIFF", "CORE MISSING" -> RommColors.BadgeConflict
-    "OTHER" -> RommColors.BadgeOther
+fun badgeColor(label: String): Color = when {
+    label.uppercase() in setOf("SYNC", "SYNCED", "MATCH", "IN RETROARCH", "IN RA", "READY", "UP TO DATE", "NOT REQUIRED") -> RommColors.BadgeSync
+    label.uppercase() == "SYNCING" -> RommColors.Primary
+    label.uppercase() in setOf("SERVER", "SERVER ONLY", "SERVER NEWER", "DOWNLOADED", "CLOUD", "UPDATE") -> RommColors.BadgeServer
+    label.uppercase() in setOf("LOCAL", "LOCAL ONLY", "LOCAL NEWER", "VER DIFF", "PARTIAL", "HLE FALLBACK", "UNVERIFIED") || label.uppercase().endsWith(" LOCAL") -> RommColors.BadgeLocal
+    label.uppercase() in setOf("QUEUE", "QUEUED") || label.uppercase().endsWith(" QUEUE") || label.uppercase().endsWith(" QUEUED") -> RommColors.BadgeQueue
+    label.uppercase() in setOf("CONFLICT", "MISSING", "BIOS DIFF", "CORE MISSING") -> RommColors.BadgeConflict
+    label.uppercase() == "OTHER" -> RommColors.BadgeOther
+    label.uppercase().endsWith(" ROMS") || label.uppercase().endsWith(" ROM") -> RommColors.TextMuted
     else -> RommColors.BadgeOffline
 }
 
@@ -264,6 +266,7 @@ fun HeaderStatusBar(
     onSyncClick: () -> Unit,
     onConflictsClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSyncing: Boolean = false,
 ) {
     val context: Context = LocalContext.current
     var clock by remember { mutableStateOf(DeviceInfoHelper.formattedClock()) }
@@ -355,6 +358,10 @@ fun HeaderStatusBar(
                 Icon(Icons.Default.Warning, contentDescription = "Conflicts", tint = RommColors.BadgeConflict, modifier = Modifier.size(12.dp))
                 Text("C:$conflictCount", color = RommColors.BadgeConflict, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false)
             }
+            Spacer(Modifier.width(6.dp))
+        }
+        if (isSyncing) {
+            SyncBadgePill("SYNCING")
             Spacer(Modifier.width(6.dp))
         }
         if (pendingCount > 0) {

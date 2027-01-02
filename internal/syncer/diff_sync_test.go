@@ -301,3 +301,128 @@ func TestRefreshCatalogDiffSkipsUnchangedPlatform(t *testing.T) {
 		t.Fatalf("forceFull should fetch both platforms, got %v", fetchedFull)
 	}
 }
+
+func TestBackupRetentionClampAndSyncPendingQueue(t *testing.T) {
+	tmp := t.TempDir()
+	// Verify default BackupKeepCount=3 and normalization clamps strictly to {1, 3, 5}.
+	def := config.Default(tmp)
+	if def.BackupKeepCount != 3 {
+		t.Fatalf("expected default BackupKeepCount=3, got %d", def.BackupKeepCount)
+	}
+	cases := map[int]int{0: 3, -2: 3, 1: 1, 2: 3, 3: 3, 4: 5, 5: 5, 10: 5, 15: 5}
+	for raw, want := range cases {
+		c := config.Default(tmp)
+		c.BackupKeepCount = raw
+		if err := c.Save(); err != nil {
+			t.Fatalf("save %d: %v", raw, err)
+		}
+		loaded, err := config.Load(tmp)
+		if err != nil {
+			t.Fatalf("load %d: %v", raw, err)
+		}
+		if loaded.BackupKeepCount != want {
+			t.Fatalf("BackupKeepCount %d normalized to %d, want %d", raw, loaded.BackupKeepCount, want)
+		}
+	}
+
+	// Verify ListPlatforms PendingCount per platform + SyncPendingQueue flushes only queued ROMs.
+	gbaDir := filepath.Join(tmp, "roms", "gba")
+	snesDir := filepath.Join(tmp, "roms", "snes")
+	_ = os.MkdirAll(gbaDir, 0o755)
+	_ = os.MkdirAll(snesDir, 0o755)
+	s1Path := filepath.Join(gbaDir, "G1.srm")
+	_ = os.WriteFile(s1Path, []byte("SAVE_G1_REAL_DATA"), 0o644)
+
+	var mu sync.Mutex
+	online := false
+	negotiated := []int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/api/heartbeat":
+			if !online {
+				http.Error(w, "offline", http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"SYSTEM": map[string]any{"VERSION": "5.0.0"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/sync/negotiate":
+			var p romm.SyncNegotiatePayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			negotiated = append(negotiated, p.RomIDs...)
+			_ = json.NewEncoder(w).Encode(romm.SyncNegotiateResponse{SessionID: 1, Operations: []romm.SyncOperation{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/saves":
+			_ = json.NewEncoder(w).Encode([]romm.SaveSchema{})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/states":
+			_ = json.NewEncoder(w).Encode([]romm.StateSchema{})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Default(tmp)
+	cfg.ServerURL = srv.URL
+	cfg.Token = "tok"
+	cfg.RomsDir = filepath.Join(tmp, "roms")
+	cfg.SaveStatesDir = filepath.Join(tmp, "states")
+	cfg.BIOSDir = filepath.Join(tmp, "bios")
+	cfg.SyncStates = false
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.UpsertPlatforms([]store.Platform{
+		{ID: 1, Slug: "gba", FSSlug: "gba", Name: "GBA", RocknixDir: "gba", RomCount: 1},
+		{ID: 2, Slug: "snes", FSSlug: "snes", Name: "SNES", RocknixDir: "snes", RomCount: 1},
+	})
+	_ = st.UpsertRoms([]store.Rom{
+		{ID: 10, PlatformID: 1, PlatformSlug: "gba", Name: "G1", FSName: "G1.gba", FSNameNoExt: "G1"},
+		{ID: 20, PlatformID: 2, PlatformSlug: "snes", Name: "S1", FSName: "S1.sfc", FSNameNoExt: "S1"},
+	})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 10, PlatformDir: "gba", LocalPath: filepath.Join(gbaDir, "G1.gba"), RomStem: "G1", SaveSlot: "autosave"})
+	_ = st.UpsertLocalRom(store.LocalRom{RomID: 20, PlatformDir: "snes", LocalPath: filepath.Join(snesDir, "S1.sfc"), RomStem: "S1", SaveSlot: "autosave"})
+	_ = st.UpsertPendingOp(store.PendingOp{Kind: "save", RomID: 10, PlatformDir: "gba", SlotKey: "autosave", LocalPath: s1Path})
+
+	plats, err := st.ListPlatforms()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plats) != 2 || plats[0].PendingCount != 1 || plats[1].PendingCount != 0 {
+		t.Fatalf("expected GBA pending=1 SNES pending=0, got %+v", plats)
+	}
+
+	c := romm.NewClient(srv.URL, false)
+	c.SetBearerToken("tok")
+	mgr := NewManager(cfg, c, st)
+	ctx := context.Background()
+
+	// Offline: SyncPendingQueue leaves queue untouched.
+	_ = mgr.SyncPendingQueue(ctx)
+	if cnt, _ := st.CountPendingOps(); cnt != 1 {
+		t.Fatalf("expected pending op kept while offline, got %d", cnt)
+	}
+
+	// Online: SyncPendingQueue syncs ONLY rom 10 (not rom 20) and clears pending count.
+	mu.Lock()
+	online = true
+	mu.Unlock()
+	mgr.mu.Lock()
+	mgr.lastOnlineAt = time.Time{}
+	mgr.mu.Unlock()
+	_ = mgr.SyncPendingQueue(ctx)
+	mu.Lock()
+	gotNeg := append([]int(nil), negotiated...)
+	mu.Unlock()
+	if len(gotNeg) != 1 || gotNeg[0] != 10 {
+		t.Fatalf("expected SyncPendingQueue to sync only rom 10, got %v", gotNeg)
+	}
+	if cnt, _ := st.CountPendingOps(); cnt != 0 {
+		t.Fatalf("expected pending ops cleared, got %d", cnt)
+	}
+	platsAfter, _ := st.ListPlatforms()
+	if platsAfter[0].PendingCount != 0 {
+		t.Fatalf("expected platform PendingCount=0 after flush, got %+v", platsAfter[0])
+	}
+}

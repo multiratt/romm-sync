@@ -21,16 +21,17 @@ type homeState struct {
 }
 
 type homeTile struct {
-	iconKey  string
-	title    string
-	sub      string
-	badge    string
-	badgeOk  bool
-	isRecent bool
-	isSearch bool
-	isDown   bool
-	isSet    bool
-	plat     store.Platform
+	iconKey   string
+	title     string
+	sub       string
+	badge     string
+	badgeOk   bool
+	badgeWarn bool
+	isRecent  bool
+	isSearch  bool
+	isDown    bool
+	isSet     bool
+	plat      store.Platform
 }
 
 func (a *App) homeIsGrid() bool {
@@ -102,16 +103,23 @@ func (a *App) buildHomeTiles() []homeTile {
 			iconKey = p.RocknixDir
 		}
 		badge := ""
-		if p.LocalCount > 0 {
+		badgeOk := false
+		badgeWarn := false
+		if p.PendingCount > 0 {
+			badge = fmt.Sprintf("%d QUEUE", p.PendingCount)
+			badgeWarn = true
+		} else if p.LocalCount > 0 {
 			badge = fmt.Sprintf("%d LOCAL", p.LocalCount)
+			badgeOk = true
 		}
 		tiles = append(tiles, homeTile{
-			iconKey: iconKey,
-			title:   p.Name,
-			sub:     fmt.Sprintf("%d ROMs", p.RomCount),
-			badge:   badge,
-			badgeOk: true,
-			plat:    p,
+			iconKey:   iconKey,
+			title:     p.Name,
+			sub:       fmt.Sprintf("%d ROMs", p.RomCount),
+			badge:     badge,
+			badgeOk:   badgeOk,
+			badgeWarn: badgeWarn,
+			plat:      p,
 		})
 	}
 	downBadge := ""
@@ -130,8 +138,6 @@ func (a *App) buildHomeTiles() []homeTile {
 		iconKey: "__settings",
 		title:   "Settings",
 		sub:     a.cfg.DeviceName,
-		badge:   "OPEN",
-		badgeOk: false,
 		isSet:   true,
 	})
 	return tiles
@@ -464,7 +470,9 @@ func (a *App) renderHome(c *gfx.Canvas) {
 			// Corner badge
 			if t.badge != "" {
 				bgP, fgP := colPanel, colAccent
-				if t.badgeOk {
+				if t.badgeWarn {
+					bgP, fgP = colWarnDim, colWarn
+				} else if t.badgeOk {
 					bgP, fgP = colSuccess, colText
 				}
 				bw := a.fonts.MeasureWidth(t.badge, 9, true) + 12
@@ -603,7 +611,9 @@ func (a *App) renderHome(c *gfx.Canvas) {
 		c.DrawTextClipped(68, y+40, c.W-186, sub, 11, false, colMuted)
 		if t.badge != "" {
 			bgP, fgP := colPanel, colAccent
-			if t.badgeOk {
+			if t.badgeWarn {
+				bgP, fgP = colWarnDim, colWarn
+			} else if t.badgeOk {
 				bgP, fgP = colSuccess, colText
 			}
 			tw := a.fonts.MeasureWidth(t.badge, 11, true) + 16

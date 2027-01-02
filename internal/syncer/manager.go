@@ -976,6 +976,48 @@ func (m *Manager) AutoSwitchCoreForName(romID int, rawCore string) (oldCore, new
 	return cur, resolved, true
 }
 
+// SyncPendingQueue flushes queued play sessions and syncs every ROM that currently
+// has pending offline/post-exit ops. Returns empty result immediately if offline.
+func (m *Manager) SyncPendingQueue(ctx context.Context) SyncResult {
+	var total SyncResult
+	online, _ := m.CheckOnline(ctx)
+	if !online {
+		return total
+	}
+	m.FlushPendingPlaySessions(ctx)
+
+	ops, err := m.store.ListPendingOps()
+	if err != nil {
+		total.Errors = append(total.Errors, err.Error())
+		return total
+	}
+	seen := map[int]bool{}
+	romIDs := make([]int, 0, len(ops))
+	for _, op := range ops {
+		if seen[op.RomID] {
+			continue
+		}
+		seen[op.RomID] = true
+		romIDs = append(romIDs, op.RomID)
+	}
+	for _, rid := range romIDs {
+		res := m.SyncRom(ctx, rid)
+		total.Merge(res)
+	}
+	rem, _ := m.store.ListPendingOps()
+	for _, op := range rem {
+		if !seen[op.RomID] {
+			continue
+		}
+		if _, statErr := os.Stat(op.LocalPath); os.IsNotExist(statErr) {
+			_ = m.store.DeletePendingOp(op.ID)
+		}
+	}
+	log.Printf("SyncPendingQueue: roms=%d up=%d dl=%d conflicts=%d errs=%d",
+		len(romIDs), total.Uploaded, total.Downloaded, len(total.Conflicts), len(total.Errors))
+	return total
+}
+
 type LaunchRequest struct {
 	RomID                int
 	CoreOverride         string
@@ -984,6 +1026,7 @@ type LaunchRequest struct {
 	BIOSModeOverride      string // "" | "hle" | "official"
 	SkipCompatCheck       bool
 	SkipPreLaunchSaveSync bool
+	DeferPostExitSync     bool
 	BeforeLaunch         func()
 	AfterLaunch          func()
 	ControllerNames      []string
@@ -1345,121 +1388,10 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 		}
 	}
 
-	var bgMu sync.Mutex
 	var bgSyncWG sync.WaitGroup
 	var onStateSaved func(slotKey, statePath, thumbPath, activeCore string)
 	var onSaveChanged func(savePath, activeCore string)
-	if m.cfg.AutoSyncOnPlay {
-		onStateSaved = func(slotKey, statePath, thumbPath, activeCore string) {
-			if !m.cfg.SyncStates {
-				return
-			}
-			bgSyncWG.Add(1)
-			defer bgSyncWG.Done()
-			bgMu.Lock()
-			defer bgMu.Unlock()
-
-			sum, err := MD5File(statePath)
-			if err != nil {
-				return
-			}
-			fi, err := os.Stat(statePath)
-			if err != nil {
-				return
-			}
-			if ledger, _ := m.store.GetStateLedger(rom.ID, slotKey); ledger != nil && ledger.LastSyncedLocalMD5 == sum {
-				return
-			}
-			ls := LocalState{
-				Path: statePath, FileName: filepath.Base(statePath),
-				SlotKey: slotKey, ThumbPath: thumbPath, MD5: sum,
-				Size: fi.Size(), ModTime: fi.ModTime(),
-			}
-			forceNoBIOS := m.cfg.BIOSCompatMode == "hle" && rocknix.CoreSupportsHLE(activeCore)
-			sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			on, _ := m.CheckOnline(sCtx)
-			if !on {
-				_ = m.store.UpsertPendingOp(store.PendingOp{
-					Kind: "state", RomID: rom.ID, PlatformDir: lr.PlatformDir,
-					SlotKey: slotKey, LocalPath: statePath, ThumbPath: thumbPath, Core: activeCore, FileMD5: sum,
-				})
-				log.Printf("mid-game sync state queued (offline) rom=%d slot=%s", rom.ID, slotKey)
-				return
-			}
-			existingID := 0
-			existingName := ""
-			if ledger, _ := m.store.GetStateLedger(rom.ID, slotKey); ledger != nil && ledger.LastSyncedServerID > 0 {
-				existingID = ledger.LastSyncedServerID
-			}
-			if srvStates, sErr := m.client.ListStates(sCtx, rom.ID); sErr == nil {
-				latest := pickLatestRemoteBySlotForCore(srvStates, lr.RomStem, activeCore)
-				if rs, ok := latest[slotKey]; ok {
-					existingID = rs.ID
-					existingName = rs.FileName
-				}
-			}
-			cfg := StateSyncConfig{
-				DeviceID: m.cfg.DeviceID, DeviceName: m.cfg.DeviceName,
-				CoreVersion: rocknix.ReadCoreVersion(rocknix.InstalledCoresDir, activeCore),
-				BackupKeepCount: m.cfg.BackupKeepCount, ForceNoBIOS: forceNoBIOS,
-				SyncPolicy: m.cfg.SyncPolicy, Paths: paths,
-			}
-			if err := pushState(sCtx, m.client, m.store, *rom, ls, activeCore, existingID, existingName, cfg); err != nil {
-				_ = m.store.UpsertPendingOp(store.PendingOp{
-					Kind: "state", RomID: rom.ID, PlatformDir: lr.PlatformDir,
-					SlotKey: slotKey, LocalPath: statePath, ThumbPath: thumbPath, Core: activeCore, FileMD5: sum,
-					LastError: err.Error(),
-				})
-				log.Printf("mid-game sync state failed (queued) rom=%d slot=%s: %v", rom.ID, slotKey, err)
-				return
-			}
-			_ = m.store.DeletePendingOpByKey("state", rom.ID, slotKey)
-			log.Printf("mid-game sync state uploaded rom=%d slot=%s core=%s", rom.ID, slotKey, activeCore)
-		}
-		onSaveChanged = func(savePath, activeCore string) {
-			bgSyncWG.Add(1)
-			defer bgSyncWG.Done()
-			bgMu.Lock()
-			defer bgMu.Unlock()
-
-			slot := effectiveActiveSlot(*lr, m.cfg.DefaultSaveSlot)
-			sum, err := MD5File(savePath)
-			if err != nil {
-				return
-			}
-			if ledger, _ := m.store.GetSaveLedger(rom.ID, slot, filepath.Base(savePath)); ledger != nil && ledger.LastSyncedLocalMD5 == sum {
-				return
-			}
-			sCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			on, _ := m.CheckOnline(sCtx)
-			if !on {
-				_ = m.store.UpsertPendingOp(store.PendingOp{
-					Kind: "save", RomID: rom.ID, PlatformDir: lr.PlatformDir,
-					SlotKey: slot, LocalPath: savePath, Core: activeCore, FileMD5: sum,
-				})
-				log.Printf("mid-game sync save queued (offline) rom=%d slot=%s", rom.ID, slot)
-				return
-			}
-			forceNoBIOS := m.cfg.BIOSCompatMode == "hle" && rocknix.CoreSupportsHLE(activeCore)
-			res := SyncSavesForRom(sCtx, m.client, m.store, *rom, *lr, activeCore, SaveSyncConfig{
-				DeviceID: m.cfg.DeviceID, DeviceName: m.cfg.DeviceName,
-				DefaultSlot: m.cfg.DefaultSaveSlot, BackupKeepCount: m.cfg.BackupKeepCount,
-				ForceNoBIOS: forceNoBIOS, SyncPolicy: m.cfg.SyncPolicy, Paths: paths,
-			})
-			if len(res.Errors) > 0 {
-				_ = m.store.UpsertPendingOp(store.PendingOp{
-					Kind: "save", RomID: rom.ID, PlatformDir: lr.PlatformDir,
-					SlotKey: slot, LocalPath: savePath, Core: activeCore, FileMD5: sum,
-					LastError: res.Errors[0],
-				})
-				log.Printf("mid-game sync save failed (queued) rom=%d slot=%s: %v", rom.ID, slot, res.Errors)
-				return
-			}
-			log.Printf("mid-game sync save rom=%d slot=%s up=%d dl=%d", rom.ID, slot, res.Uploaded, res.Downloaded)
-		}
-	}
+	// Mid-game live sync is intentionally disabled: changes are synced in background after exiting the game.
 
 	for {
 		var menuFn rocknix.InGameMenuFunc
@@ -1667,14 +1599,59 @@ func (m *Manager) LaunchWithSync(ctx context.Context, req LaunchRequest) (*Launc
 		}
 	}
 
-	// Re-probe network after exit (Wi-Fi may have dropped or returned during play).
-	onlineAfter, _ := m.CheckOnline(ctx)
-	outcome.Offline = !onlineAfter
-
 	slot := lr.SaveSlot
 	if slot == "" {
 		slot = m.cfg.DefaultSaveSlot
 	}
+	if req.DeferPostExitSync {
+		// Defer all network work to background queue sync so returning to the UI is instant.
+		m.RecordPlaySession(ctx, rom.ID, slot, playStart, playEnd, false)
+		if launchRes.SavedToLoadedServerID > 0 && launchRes.FinalStatePath != "" {
+			sum, _ := MD5File(launchRes.FinalStatePath)
+			thumb := ""
+			if _, err := os.Stat(launchRes.FinalStatePath + ".png"); err == nil {
+				thumb = launchRes.FinalStatePath + ".png"
+			}
+			_ = m.store.UpsertPendingOp(store.PendingOp{
+				Kind: "state", RomID: rom.ID, PlatformDir: lr.PlatformDir,
+				SlotKey: fmt.Sprintf("custom:srv-%d", launchRes.SavedToLoadedServerID),
+				LocalPath: launchRes.FinalStatePath, ThumbPath: thumb, Core: core, FileMD5: sum,
+			})
+			outcome.Queued++
+		}
+		for _, cs := range changedSaves {
+			_ = m.store.UpsertPendingOp(store.PendingOp{
+				Kind: "save", RomID: rom.ID, PlatformDir: lr.PlatformDir,
+				SlotKey: slot, LocalPath: cs.Path, Core: core, FileMD5: cs.MD5,
+			})
+			outcome.Queued++
+		}
+		if m.cfg.SyncStates {
+			for _, cst := range changedStates {
+				sk, _, ok := IsStateFileForStem(filepath.Base(cst.Path), lr.RomStem)
+				if !ok {
+					continue
+				}
+				thumb := ""
+				if _, err := os.Stat(cst.Path + ".png"); err == nil {
+					thumb = cst.Path + ".png"
+				}
+				_ = m.store.UpsertPendingOp(store.PendingOp{
+					Kind: "state", RomID: rom.ID, PlatformDir: lr.PlatformDir,
+					SlotKey: sk, LocalPath: cst.Path, ThumbPath: thumb, Core: core, FileMD5: cst.MD5,
+				})
+				outcome.Queued++
+			}
+		}
+		log.Printf("post-play deferred queue rom=%d (%s) changedSaves=%d changedStates=%d queued=%d",
+			rom.ID, rom.Name, len(changedSaves), len(changedStates), outcome.Queued)
+		return outcome, nil
+	}
+
+	// Re-probe network after exit (Wi-Fi may have dropped or returned during play).
+	onlineAfter, _ := m.CheckOnline(ctx)
+	outcome.Offline = !onlineAfter
+
 	m.RecordPlaySession(ctx, rom.ID, slot, playStart, playEnd, onlineAfter)
 
 	// If Save & Quit saved back into a historical/custom server state, push that update directly.

@@ -546,7 +546,7 @@ const setupHTMLTemplate = `<!doctype html>
     <label style="margin-top:0">Sync Options</label>
     <label class="check"><input id="sync_startup" type="checkbox" __SYNC_STARTUP__> Auto-Sync on Startup</label>
     <label class="check"><input id="sync_reconnect" type="checkbox" __SYNC_RECONNECT__> Auto-Sync on Reconnect (Offline -&gt; Online)</label>
-    <label class="check"><input id="sync_play" type="checkbox" __SYNC_PLAY__> Auto-Sync Before &amp; After Play</label>
+    <label class="check"><input id="sync_play" type="checkbox" __SYNC_PLAY__> Auto-Sync After Exit Game</label>
     <label class="check"><input id="sync_states" type="checkbox" __SYNC_STATES__> Sync Save States (+ Thumbnails)</label>
     <button class="btn" id="btn_save" type="button">Save &amp; Connect</button>
     <div id="save_msg" class="msg"></div>

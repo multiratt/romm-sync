@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rommsync.app.data.PlatformDTO
+import com.rommsync.app.ui.components.SyncBadgePill
 import com.rommsync.app.ui.components.platformVisual
 import com.rommsync.app.ui.theme.RommColors
 
@@ -50,6 +51,7 @@ private data class HomeTile(
     val key: String,
     val title: String,
     val subtitle: String,
+    val badge: String = "",
     val icon: ImageVector? = null,
     val monogram: String? = null,
     val tint: Color,
@@ -81,11 +83,16 @@ fun HomeScreen(
             platforms.forEach { p ->
                 val romWord = if (p.romCount == 1) "1 ROM" else "${p.romCount} ROMs"
                 val sub = if (p.downloadedCount > 0) "$romWord · ${p.downloadedCount} local" else romWord
+                val badge = when {
+                    p.pendingCount > 0 -> "${p.pendingCount} QUEUE"
+                    p.downloadedCount > 0 -> "${p.downloadedCount} LOCAL"
+                    else -> romWord
+                }
                 val (abbr, color) = platformVisual(p)
-                add(HomeTile("plat_${p.id}", p.name, sub, monogram = abbr, tint = color) { onOpenPlatform(p) })
+                add(HomeTile("plat_${p.id}", p.name, sub, badge = badge, monogram = abbr, tint = color) { onOpenPlatform(p) })
             }
             add(HomeTile("__downloads", "Downloads", "$downloadedCount local", icon = downloadIcon, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
-            add(HomeTile("__settings", "Settings", "Sync, BIOS & App", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
+            add(HomeTile("__settings", "Settings", "Sync, BIOS & App", badge = "", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
         }
     }
 
@@ -108,11 +115,24 @@ fun HomeScreen(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TileBadgeIcon(tile)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TileBadgeIcon(tile)
+                            if (tile.badge.isNotBlank()) {
+                                SyncBadgePill(tile.badge)
+                            }
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tile.title, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(tile.subtitle, color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (tile.badge.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            SyncBadgePill(tile.badge)
                         }
                     }
                 }
@@ -141,7 +161,16 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize().padding(12.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        TileBadgeIcon(tile)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TileBadgeIcon(tile)
+                            if (tile.badge.isNotBlank()) {
+                                SyncBadgePill(tile.badge)
+                            }
+                        }
                         Column {
                             Text(
                                 tile.title,

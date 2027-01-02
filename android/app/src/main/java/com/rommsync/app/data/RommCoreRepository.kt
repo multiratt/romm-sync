@@ -355,6 +355,14 @@ object RommCoreRepository {
         json.decodeFromString(eng().finishActiveSessionJSON(sessionId))
     }
 
+    suspend fun finishActiveSessionDeferred(sessionId: String): FinishSessionDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().finishActiveSessionDeferredJSON(sessionId))
+    }
+
+    suspend fun flushPendingQueue(): SyncResultDTO = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().flushPendingQueueJSON())
+    }
+
     suspend fun getAvailableCores(platformDir: String): List<String> = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().getAvailableCoresJSON(platformDir))
     }
