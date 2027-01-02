@@ -94,6 +94,7 @@ import com.rommsync.app.data.ConfigDTO
 import com.rommsync.app.data.ConfigPatchDTO
 import com.rommsync.app.data.RequiredCoreDTO
 import com.rommsync.app.data.RetroArchConfigFileDTO
+import com.rommsync.app.data.SyncHistoryEntryDTO
 import com.rommsync.app.data.ZipImportPreviewDTO
 import com.rommsync.app.platform.RetroArchInstall
 import com.rommsync.app.platform.RetroArchLauncher
@@ -151,7 +152,11 @@ fun SettingsScreen(
     onConfirmZipImport: () -> Unit,
     onDismissZipImport: () -> Unit,
     localRomCount: Int = 0,
+    pendingCount: Int = 0,
+    syncHistory: List<SyncHistoryEntryDTO> = emptyList(),
     onScanLocalLibrary: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onRefreshSyncHistory: () -> Unit = {},
     onRefreshLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     latestRelease: ReleaseInfoDTO?,
@@ -189,6 +194,7 @@ fun SettingsScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showLogout by remember { mutableStateOf(false) }
     var showExportLogDialog by remember { mutableStateOf(false) }
+    var showSyncHistoryDialog by remember { mutableStateOf(false) }
     var showExportRaZipDialog by remember { mutableStateOf(false) }
     var showResetSessionConfirm by remember { mutableStateOf(false) }
     var showNewConfigDialog by remember { mutableStateOf(false) }
@@ -224,6 +230,106 @@ fun SettingsScreen(
     val selectedRaFile = raConfigFiles.firstOrNull { it.path == selectedRaConfigPath }
     val rawByName = remember(biosEntries) { biosEntries.associate { it.first.fileName.lowercase() to it.second } }
     val isEditorModified = raConfigEditorText != raConfigLoadedText
+
+    if (showSyncHistoryDialog) {
+        Dialog(
+            onDismissRequest = { showSyncHistoryDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                color = RommColors.Surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(0.94f).widthIn(max = 560.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Sync History (${syncHistory.size})",
+                            color = RommColors.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        OutlinedButton(
+                            onClick = onRefreshSyncHistory,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 34.dp),
+                        ) { Text("Refresh", fontSize = 12.sp) }
+                    }
+                    if (syncHistory.isEmpty()) {
+                        Text("No sync history recorded yet.", color = RommColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            syncHistory.forEach { entry ->
+                                val shortTs = entry.ts.replace('T', ' ').removeSuffix("Z").take(16)
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = RommColors.Background),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                entry.romName.ifBlank { entry.kind.ifBlank { "Sync" } },
+                                                color = RommColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            )
+                                            SyncBadgePill(
+                                                label = if (entry.ok) "OK" else "ERR",
+                                                overrideColor = if (entry.ok) RommColors.BadgeSync else RommColors.BadgeConflict,
+                                            )
+                                        }
+                                        Text(
+                                            listOfNotNull(
+                                                shortTs.takeIf { it.isNotBlank() },
+                                                entry.kind.takeIf { it.isNotBlank() },
+                                                entry.action.takeIf { it.isNotBlank() },
+                                            ).joinToString(" · "),
+                                            color = RommColors.TextMuted,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        if (entry.detail.isNotBlank()) {
+                                            Text(
+                                                entry.detail,
+                                                color = RommColors.TextMuted,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { showSyncHistoryDialog = false }) {
+                            Text("Close", color = RommColors.TextMuted)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if (showExportLogDialog) {
         Dialog(
@@ -816,6 +922,57 @@ fun SettingsScreen(
                                 }
                                 OutlinedButton(onClick = onScanLocalLibrary) {
                                     Text("Refresh")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = RommColors.SurfaceVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Manual Sync Now", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (pendingCount > 0) "Sync catalog, saves & states now ($pendingCount queued)" else "Sync catalog, saves & states with RomM now",
+                                        color = RommColors.TextMuted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Button(onClick = onSyncNow) {
+                                    Text("Sync Now")
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = RommColors.SurfaceVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Sync History", color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "View recent upload, download & conflict activity (${syncHistory.size} loaded)",
+                                        color = RommColors.TextMuted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                OutlinedButton(onClick = {
+                                    onRefreshSyncHistory()
+                                    showSyncHistoryDialog = true
+                                }) {
+                                    Text("View History")
                                 }
                             }
                         }

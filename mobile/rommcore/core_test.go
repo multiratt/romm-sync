@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"romm-sync/internal/store"
 )
 
 func TestEngineInitConfigAndQRValidation(t *testing.T) {
@@ -113,5 +115,76 @@ func TestSetTimeZone(t *testing.T) {
 	SetTimeZone("Unknown/CustomZone", 3600)
 	if _, off := ut.In(time.Local).Zone(); off != 3600 {
 		t.Fatalf("fallback fixed zone offset = %d, want 3600", off)
+	}
+}
+
+func TestListSyncHistoryAndRecentGamesOnline(t *testing.T) {
+	tmp := t.TempDir()
+	eng, err := NewEngine(filepath.Join(tmp, "app"), filepath.Join(tmp, "storage"), "Test Android")
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer eng.Close()
+
+	// Empty history returns JSON array [].
+	rawEmpty, err := eng.ListSyncHistoryJSON(30)
+	if err != nil {
+		t.Fatalf("ListSyncHistoryJSON empty: %v", err)
+	}
+	if rawEmpty != "[]" {
+		t.Fatalf("expected empty JSON array [], got %s", rawEmpty)
+	}
+
+	if err := eng.store.AddHistory(store.SyncHistoryEntry{
+		Kind:    "save",
+		Action:  "upload",
+		RomID:   42,
+		RomName: "Chrono Trigger",
+		Detail:  "autosave uploaded",
+		OK:      true,
+	}); err != nil {
+		t.Fatalf("AddHistory: %v", err)
+	}
+	if err := eng.store.EnqueuePlaySession(store.PendingPlaySession{
+		RomID:      42,
+		SaveSlot:   "autosave",
+		StartTime:  time.Now().UTC().Add(-time.Minute).Format(time.RFC3339),
+		EndTime:    time.Now().UTC().Format(time.RFC3339),
+		DurationMS: 60000,
+	}); err != nil {
+		t.Fatalf("EnqueuePlaySession: %v", err)
+	}
+
+	rawHist, err := eng.ListSyncHistoryJSON(30)
+	if err != nil {
+		t.Fatalf("ListSyncHistoryJSON: %v", err)
+	}
+	var hist []SyncHistoryEntryDTO
+	if err := json.Unmarshal([]byte(rawHist), &hist); err != nil {
+		t.Fatalf("unmarshal history: %v", err)
+	}
+	if len(hist) != 1 || hist[0].RomName != "Chrono Trigger" || !hist[0].OK {
+		t.Fatalf("unexpected history: %+v", hist)
+	}
+
+	dashRaw, err := eng.GetDashboardStatusJSON()
+	if err != nil {
+		t.Fatalf("GetDashboardStatusJSON: %v", err)
+	}
+	var dash DashboardStatusDTO
+	if err := json.Unmarshal([]byte(dashRaw), &dash); err != nil {
+		t.Fatalf("unmarshal dash: %v", err)
+	}
+	if dash.PendingSessionCount != 1 {
+		t.Fatalf("expected PendingSessionCount=1, got %d", dash.PendingSessionCount)
+	}
+
+	recRaw, err := eng.ListRecentGamesOnlineJSON(10)
+	if err != nil {
+		t.Fatalf("ListRecentGamesOnlineJSON: %v", err)
+	}
+	var rec []RecentGameDTO
+	if err := json.Unmarshal([]byte(recRaw), &rec); err != nil {
+		t.Fatalf("unmarshal recent: %v", err)
 	}
 }

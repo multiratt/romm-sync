@@ -75,14 +75,26 @@ type OnlineStatusDTO struct {
 }
 
 type DashboardStatusDTO struct {
-	Online          bool   `json:"online"`
-	ServerURL       string `json:"server_url"`
-	ServerVersion   string `json:"server_version"`
-	DeviceName      string `json:"device_name"`
-	PlatformCount   int    `json:"platform_count"`
-	DownloadedCount int    `json:"downloaded_count"`
-	PendingCount    int    `json:"pending_count"`
-	ConflictCount   int    `json:"conflict_count"`
+	Online              bool   `json:"online"`
+	ServerURL           string `json:"server_url"`
+	ServerVersion       string `json:"server_version"`
+	DeviceName          string `json:"device_name"`
+	PlatformCount       int    `json:"platform_count"`
+	DownloadedCount     int    `json:"downloaded_count"`
+	PendingCount        int    `json:"pending_count"`
+	PendingSessionCount int    `json:"pending_session_count"`
+	ConflictCount       int    `json:"conflict_count"`
+}
+
+type SyncHistoryEntryDTO struct {
+	ID      int64  `json:"id"`
+	TS      string `json:"ts"`
+	Kind    string `json:"kind"`
+	Action  string `json:"action"`
+	RomID   int    `json:"rom_id"`
+	RomName string `json:"rom_name"`
+	Detail  string `json:"detail"`
+	OK      bool   `json:"ok"`
 }
 
 type PlatformDTO struct {

@@ -353,6 +353,9 @@ fun AdaptiveAppShell(
                         deviceName = ui.config.deviceName,
                         downloadProgress = ui.downloadProgress,
                         isLandscape = isLandscape,
+                        loading = ui.recentLoading,
+                        errorMessage = ui.recentError,
+                        onRefresh = { vm.refreshRecentGames(forceNetwork = true) },
                         onOpenGame = { vm.openGameDetail(it) },
                         onContinuePlay = { item ->
                             if (item.downloaded) vm.launchGame(item.romId)
@@ -429,7 +432,11 @@ fun AdaptiveAppShell(
                         downloadedApkPath = ui.downloadedApkPath,
                         needsInstallPermission = ui.needsInstallPermission,
                         localRomCount = ui.dashboard.downloadedCount,
+                        pendingCount = ui.dashboard.pendingCount,
+                        syncHistory = ui.syncHistory,
                         onScanLocalLibrary = { vm.scanLocalLibrary() },
+                        onSyncNow = { vm.syncNow() },
+                        onRefreshSyncHistory = { vm.refreshSyncHistory() },
                         onCheckUpdates = { vm.checkForUpdates(manual = true) },
                         onDownloadInstallUpdate = { info -> vm.downloadAndInstallUpdate(info) },
                         onInstallDownloadedApk = { vm.installDownloadedApk() },
@@ -516,6 +523,7 @@ fun AdaptiveAppShell(
                     showBattery = ui.config.showHeaderBattery,
                     onSyncClick = { vm.syncNow() },
                     onConflictsClick = { vm.openConflicts() },
+                    onQueueClick = { vm.flushQueueNow() },
                     isSyncing = ui.isBackgroundSyncing,
                     modifier = Modifier.fillMaxWidth(),
                 )

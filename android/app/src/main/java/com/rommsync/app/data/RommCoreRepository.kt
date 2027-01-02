@@ -229,8 +229,16 @@ object RommCoreRepository {
         json.decodeFromString(eng().listRecentGamesJSON(limit.toLong()))
     }
 
+    suspend fun listRecentGamesOnline(limit: Int = 30): List<RecentGameDTO> = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().listRecentGamesOnlineJSON(limit.toLong()))
+    }
+
     suspend fun listRecentGamesCached(limit: Int = 30): List<RecentGameDTO> = withContext(Dispatchers.IO) {
         json.decodeFromString(eng().listRecentGamesCachedJSON(limit.toLong()))
+    }
+
+    suspend fun listSyncHistory(limit: Int = 30): List<SyncHistoryEntryDTO> = withContext(Dispatchers.IO) {
+        json.decodeFromString(eng().listSyncHistoryJSON(limit.toLong()))
     }
 
     suspend fun downloadRom(

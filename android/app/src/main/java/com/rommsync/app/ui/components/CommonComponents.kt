@@ -267,6 +267,7 @@ fun HeaderStatusBar(
     onConflictsClick: () -> Unit,
     modifier: Modifier = Modifier,
     isSyncing: Boolean = false,
+    onQueueClick: (() -> Unit)? = null,
 ) {
     val context: Context = LocalContext.current
     var clock by remember { mutableStateOf(DeviceInfoHelper.formattedClock()) }
@@ -365,7 +366,10 @@ fun HeaderStatusBar(
             Spacer(Modifier.width(6.dp))
         }
         if (pendingCount > 0) {
-            SyncBadgePill("QUEUE $pendingCount")
+            SyncBadgePill(
+                label = "QUEUE $pendingCount",
+                modifier = if (onQueueClick != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onQueueClick) else Modifier,
+            )
             Spacer(Modifier.width(6.dp))
         }
         Row(

@@ -261,7 +261,7 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		m.EnsureDeviceRegistered(ctx)
 		m.FlushPendingPlaySessions(ctx)
 
-		pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		pctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 		var (
 			wg          sync.WaitGroup
 			devs        []romm.DeviceSchema
@@ -269,7 +269,9 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 			sessions    []romm.PlaySessionSchema
 			sessionsErr error
 			saves       []romm.SaveSchema
+			savesErr    error
 			states      []romm.StateSchema
+			statesErr   error
 		)
 		wg.Add(4)
 		go func() {
@@ -282,14 +284,20 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 		}()
 		go func() {
 			defer wg.Done()
-			saves, _ = m.client.ListAllSaves(pctx)
+			saves, savesErr = m.client.ListAllSaves(pctx)
 		}()
 		go func() {
 			defer wg.Done()
-			states, _ = m.client.ListAllStates(pctx)
+			states, statesErr = m.client.ListAllStates(pctx)
 		}()
 		wg.Wait()
 		cancel()
+		if savesErr != nil {
+			log.Printf("BuildRecentGames: ListAllSaves failed: %v", savesErr)
+		}
+		if statesErr != nil {
+			log.Printf("BuildRecentGames: ListAllStates failed: %v", statesErr)
+		}
 
 		deviceNames := map[string]string{}
 		if devsErr == nil {
@@ -395,7 +403,8 @@ func (m *Manager) BuildRecentGames(ctx context.Context, online bool, limit int) 
 			recordServer(sv.RomID, sv.UpdatedAt, devID, sv.Labels, sv.SlotName() == "", sv.SlotName(), true, false, false)
 		}
 		for _, st := range states {
-			recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, false, "", false, true, false)
+			isBrowser := st.OriginDevice() == "" && ParseCompatLabels(st.Labels).DeviceName == ""
+			recordServer(st.RomID, st.UpdatedAt, st.OriginDevice(), st.Labels, isBrowser, "", false, true, false)
 		}
 
 		for _, sc := range serverMap {

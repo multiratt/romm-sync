@@ -426,3 +426,94 @@ func TestBackupRetentionClampAndSyncPendingQueue(t *testing.T) {
 		t.Fatalf("expected platform PendingCount=0 after flush, got %+v", platsAfter[0])
 	}
 }
+
+func TestCountPendingPlaySessionsAndWebStateRecent(t *testing.T) {
+	tmp := t.TempDir()
+	now := time.Now().UTC().Truncate(time.Second)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/devices":
+			_ = json.NewEncoder(w).Encode([]romm.DeviceSchema{})
+		case "/api/play-sessions":
+			_ = json.NewEncoder(w).Encode([]romm.PlaySessionSchema{})
+		case "/api/saves":
+			_ = json.NewEncoder(w).Encode([]romm.SaveSchema{})
+		case "/api/states":
+			_ = json.NewEncoder(w).Encode([]romm.StateSchema{
+				{ID: 1, RomID: 100, FileName: "web.state", UpdatedAt: now},
+				{ID: 2, RomID: 200, FileName: "deck.state", Labels: []string{"dev:Steam Deck"}, UpdatedAt: now},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Default(tmp)
+	cfg.ServerURL = srv.URL
+	cfg.Token = "tok"
+	cfg.DeviceID = "my-device-id"
+	cfg.DeviceName = "Test Handheld"
+	cfg.RomsDir = filepath.Join(tmp, "roms")
+	cfg.SaveStatesDir = filepath.Join(tmp, "states")
+	cfg.BIOSDir = filepath.Join(tmp, "bios")
+
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if n, err := st.CountPendingPlaySessions(); err != nil || n != 0 {
+		t.Fatalf("initial pending sessions = %d, err=%v; want 0", n, err)
+	}
+	if err := st.EnqueuePlaySession(store.PendingPlaySession{
+		RomID:      100,
+		SaveSlot:   "autosave",
+		StartTime:  now.Add(-time.Minute).Format(time.RFC3339),
+		EndTime:    now.Format(time.RFC3339),
+		DurationMS: 60000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.CountPendingPlaySessions(); err != nil || n != 1 {
+		t.Fatalf("pending sessions after enqueue = %d, err=%v; want 1", n, err)
+	}
+	items, err := st.ListPendingPlaySessions()
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListPendingPlaySessions len=%d err=%v", len(items), err)
+	}
+	if err := st.DeletePendingPlaySession(items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.CountPendingPlaySessions(); err != nil || n != 0 {
+		t.Fatalf("pending sessions after delete = %d, err=%v; want 0", n, err)
+	}
+
+	_ = st.UpsertPlatforms([]store.Platform{{ID: 1, Slug: "gba", FSSlug: "gba", Name: "GBA", RocknixDir: "gba", RomCount: 2}})
+	_ = st.UpsertRoms([]store.Rom{
+		{ID: 100, PlatformID: 1, PlatformSlug: "gba", Name: "Web Game", FSName: "Web.gba", FSNameNoExt: "Web"},
+		{ID: 200, PlatformID: 1, PlatformSlug: "gba", Name: "Deck Game", FSName: "Deck.gba", FSNameNoExt: "Deck"},
+	})
+
+	c := romm.NewClient(srv.URL, false)
+	c.SetBearerToken("tok")
+	mgr := NewManager(cfg, c, st)
+	entries, err := mgr.BuildRecentGames(context.Background(), true, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 recent entries, got %d", len(entries))
+	}
+	byRom := map[int]RecentGameEntry{}
+	for _, e := range entries {
+		byRom[e.Rom.ID] = e
+	}
+	if byRom[100].SourceDevice != "Web" || !byRom[100].IsFromOtherDevice {
+		t.Fatalf("expected Web state attribution, got %+v", byRom[100])
+	}
+	if byRom[200].SourceDevice != "Steam Deck" || !byRom[200].IsFromOtherDevice {
+		t.Fatalf("expected Steam Deck state attribution, got %+v", byRom[200])
+	}
+}

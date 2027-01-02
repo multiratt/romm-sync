@@ -48,6 +48,7 @@ import com.rommsync.app.data.RommCoreRepository
 import com.rommsync.app.data.SaveEntryDTO
 import com.rommsync.app.data.StateEntryDTO
 import com.rommsync.app.data.SyncConflictDTO
+import com.rommsync.app.data.SyncHistoryEntryDTO
 import com.rommsync.app.data.ZipImportPreviewDTO
 import com.rommsync.app.platform.GameSessionSyncService
 import com.rommsync.app.platform.AndroidInputProfile
@@ -103,6 +104,9 @@ data class AppUiState(
     val platforms: List<PlatformDTO> = emptyList(),
     val platformRoms: List<RomSummaryDTO> = emptyList(),
     val recentGames: List<RecentGameDTO> = emptyList(),
+    val recentLoading: Boolean = false,
+    val recentError: String? = null,
+    val syncHistory: List<SyncHistoryEntryDTO> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<RomSummaryDTO> = emptyList(),
     val downloadedRoms: List<RomSummaryDTO> = emptyList(),
@@ -310,8 +314,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val conflicts = runCatching { RommCoreRepository.listConflicts() }.getOrDefault(_state.value.conflicts)
             _state.update { it.copy(dashboard = dash, conflicts = conflicts) }
 
-            // When Auto-Sync on App Start is OFF, stop here — do not hit catalog, BIOS, saves, or recent APIs.
+            // When Auto-Sync on App Start is OFF, stop here — do not hit catalog, BIOS, or saves APIs.
             if (!dash.online || !_state.value.config.autoSyncOnStartup) {
+                if (dash.online && _state.value.activeTab == RootTab.RECENT) {
+                    refreshRecentGames(forceNetwork = true)
+                }
                 return@launch
             }
             var changed = false
@@ -345,18 +352,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val conflicts = RommCoreRepository.listConflicts()
                 val hadStaleOfflineBadge = dash.online && _state.value.recentGames.any { it.badge == "OFFLINE" }
                 _state.update { it.copy(dashboard = dash, conflicts = conflicts) }
-                var syncedChanges = false
-                if (triggerReconnectSync && status.changed && _state.value.config.autoSyncOnReconnect && dash.pendingCount > 0) {
-                    runCatching {
-                        val res = RommCoreRepository.syncAll {}
-                        if (res.uploaded > 0 || res.downloaded > 0 || res.conflicts.isNotEmpty()) {
-                            syncedChanges = true
-                        }
-                    }
+                if (triggerReconnectSync && status.changed && _state.value.config.autoSyncOnReconnect &&
+                    (dash.pendingCount > 0 || dash.pendingSessionCount > 0)
+                ) {
+                    startBackgroundQueueSync()
                 }
-                if (status.changed || hadStaleOfflineBadge || syncedChanges) {
+                if (status.changed || hadStaleOfflineBadge) {
                     refreshLocalLists()
-                    if (syncedChanges || _state.value.activeTab == RootTab.RECENT) {
+                    if (_state.value.activeTab == RootTab.RECENT) {
                         refreshRecentGames(forceNetwork = true)
                     }
                 }
@@ -391,7 +394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshRecentGames(forceNetwork: Boolean = false) {
         viewModelScope.launch {
-            // Show local cached recent list immediately when empty or stale.
+            // Show local cached recent list immediately when empty.
             if (_state.value.recentGames.isEmpty()) {
                 runCatching { RommCoreRepository.listRecentGamesCached(30) }
                     .onSuccess { cached ->
@@ -401,16 +404,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
             }
             val now = System.currentTimeMillis()
-            val online = _state.value.dashboard.online
+            val cur = _state.value
+            val hasOfflineBadge = cur.recentGames.any { it.badge == "OFFLINE" }
             val stale = (now - lastRecentRefreshAtMs) > 30_000L
-            if (!forceNetwork && (!online || (!stale && _state.value.recentGames.isNotEmpty()))) {
+            val shouldFetch = forceNetwork || cur.recentGames.isEmpty() || stale || hasOfflineBadge
+            if (!shouldFetch) return@launch
+            if (!forceNetwork && !cur.dashboard.online && cur.recentGames.isNotEmpty() && !hasOfflineBadge) {
                 return@launch
             }
+            _state.update { it.copy(recentLoading = true, recentError = null) }
             runCatching {
-                val rec = RommCoreRepository.listRecentGames(30)
-                if (online) lastRecentRefreshAtMs = System.currentTimeMillis()
-                _state.update { it.copy(recentGames = rec) }
+                val rec = RommCoreRepository.listRecentGamesOnline(30)
+                val dash = runCatching { RommCoreRepository.getDashboard() }.getOrDefault(_state.value.dashboard)
+                if (dash.online) lastRecentRefreshAtMs = System.currentTimeMillis()
+                val errMsg = if (!dash.online && forceNetwork) "Offline — showing cached recent games" else null
+                _state.update { it.copy(recentGames = rec, dashboard = dash, recentLoading = false, recentError = errMsg) }
+            }.onFailure { err ->
+                _state.update { it.copy(recentLoading = false, recentError = "Failed to load recent games: ${err.message}") }
             }
+        }
+    }
+
+    fun flushQueueNow() {
+        val dash = _state.value.dashboard
+        if (dash.pendingCount > 0 || dash.pendingSessionCount > 0) {
+            startBackgroundQueueSync()
+        } else {
+            syncNow()
+        }
+    }
+
+    fun refreshSyncHistory() {
+        viewModelScope.launch {
+            runCatching { RommCoreRepository.listSyncHistory(30) }
+                .onSuccess { history -> _state.update { it.copy(syncHistory = history) } }
+                .onFailure { err -> RommCoreRepository.logMessage("listSyncHistory failed: ${err.message}") }
         }
     }
 
@@ -495,6 +523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(busyMessage = msg) }
                 }
                 refreshLists()
+                refreshSyncHistory()
                 _state.value.activeDetail?.let { openGameDetail(it.id, pushRoute = false) }
                 _state.update {
                     it.copy(
@@ -520,6 +549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(busyMessage = msg) }
                 }
                 refreshLists()
+                refreshSyncHistory()
                 _state.value.activeDetail?.let { openGameDetail(it.id, pushRoute = false) }
                 val msg = buildString {
                     append("Sync done")
@@ -537,7 +567,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activeTab = tab, backStack = emptyList()) }
         when (tab) {
             RootTab.HOME, RootTab.DOWNLOADS -> refreshLocalLists()
-            RootTab.RECENT -> refreshRecentGames(forceNetwork = false)
+            RootTab.RECENT -> refreshRecentGames(
+                forceNetwork = _state.value.recentGames.isEmpty() || _state.value.recentGames.any { it.badge == "OFFLINE" }
+            )
             RootTab.SETTINGS -> loadSettingsExtras()
             RootTab.SEARCH -> Unit
         }
@@ -643,6 +675,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     openGameDetail(romId, pushRoute = false)
                 }
                 if (launchAfter) {
+                    _state.update { it.copy(busyMessage = "Syncing saves...") }
+                    runCatching { RommCoreRepository.syncRom(romId) }
+                    _state.update { it.copy(busyMessage = null) }
                     launchGame(romId)
                 }
             }.onFailure { err ->
@@ -935,7 +970,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val dashNow = runCatching { RommCoreRepository.getDashboard() }.getOrDefault(_state.value.dashboard)
                 _state.update { it.copy(dashboard = dashNow) }
-                if (_state.value.config.autoSyncOnPlay && (out.queued > 0 || dashNow.pendingCount > 0)) {
+                if (_state.value.activeTab == RootTab.RECENT) {
+                    refreshRecentGames(forceNetwork = false)
+                }
+                if (_state.value.config.autoSyncOnPlay &&
+                    (out.queued > 0 || dashNow.pendingCount > 0 || dashNow.pendingSessionCount > 0)
+                ) {
                     startBackgroundQueueSync(romId)
                 } else if (out.queued > 0) {
                     _state.update { it.copy(snackbarMessage = "Queued ${out.queued} save/state change(s)") }
@@ -1572,6 +1612,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { RommCoreRepository.readLogs(100) }
                 .onSuccess { logs -> _state.update { it.copy(logsText = logs) } }
         }
+        refreshSyncHistory()
         viewModelScope.launch {
             refreshCoreAndBiosState()
         }

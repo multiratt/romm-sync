@@ -86,12 +86,12 @@ fun HomeScreen(
                 val badge = when {
                     p.pendingCount > 0 -> "${p.pendingCount} QUEUE"
                     p.downloadedCount > 0 -> "${p.downloadedCount} LOCAL"
-                    else -> romWord
+                    else -> ""
                 }
                 val (abbr, color) = platformVisual(p)
                 add(HomeTile("plat_${p.id}", p.name, sub, badge = badge, monogram = abbr, tint = color) { onOpenPlatform(p) })
             }
-            add(HomeTile("__downloads", "Downloads", "$downloadedCount local", icon = downloadIcon, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
+            add(HomeTile("__downloads", "Downloads", "$downloadedCount local", badge = if (downloadedCount > 0) "$downloadedCount LOCAL" else "", icon = downloadIcon, tint = RommColors.BadgeLocal, onClick = onOpenDownloads))
             add(HomeTile("__settings", "Settings", "Sync, BIOS & App", badge = "", icon = Icons.Default.Settings, tint = RommColors.TextMuted, onClick = onOpenSettings))
         }
     }
@@ -112,19 +112,10 @@ fun HomeScreen(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            TileBadgeIcon(tile)
-                            if (tile.badge.isNotBlank()) {
-                                SyncBadgePill(tile.badge)
-                            }
-                        }
+                        TileBadgeIcon(tile)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tile.title, color = RommColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -535,16 +535,42 @@ func (e *Engine) GetDashboardStatusJSON() (string, error) {
 	plats, _ := e.store.ListPlatforms()
 	dlCount, _ := e.store.CountLocalRoms()
 	pendingCount, _ := e.store.CountPendingOps()
+	pendingSessionCount, _ := e.store.CountPendingPlaySessions()
 	return marshalJSON(DashboardStatusDTO{
-		Online:          e.mgr.IsOnline(),
-		ServerURL:       e.cfg.ServerURL,
-		ServerVersion:   e.mgr.ServerVersion(),
-		DeviceName:      e.cfg.DeviceName,
-		PlatformCount:   len(plats),
-		DownloadedCount: dlCount,
-		PendingCount:    pendingCount,
-		ConflictCount:   len(e.mgr.Conflicts()),
+		Online:              e.mgr.IsOnline(),
+		ServerURL:           e.cfg.ServerURL,
+		ServerVersion:       e.mgr.ServerVersion(),
+		DeviceName:          e.cfg.DeviceName,
+		PlatformCount:       len(plats),
+		DownloadedCount:     dlCount,
+		PendingCount:        pendingCount,
+		PendingSessionCount: pendingSessionCount,
+		ConflictCount:       len(e.mgr.Conflicts()),
 	})
+}
+
+func (e *Engine) ListSyncHistoryJSON(limit int) (string, error) {
+	if limit <= 0 {
+		limit = 30
+	}
+	entries, err := e.store.ListHistory(limit)
+	if err != nil {
+		return "", err
+	}
+	out := make([]SyncHistoryEntryDTO, 0, len(entries))
+	for _, h := range entries {
+		out = append(out, SyncHistoryEntryDTO{
+			ID:      h.ID,
+			TS:      h.TS,
+			Kind:    h.Kind,
+			Action:  h.Action,
+			RomID:   h.RomID,
+			RomName: h.RomName,
+			Detail:  h.Detail,
+			OK:      h.OK,
+		})
+	}
+	return marshalJSON(out)
 }
 
 func (e *Engine) localPlatDirs() map[int]string {
@@ -853,6 +879,17 @@ func (e *Engine) ListRecentGamesJSON(limit int) (string, error) {
 	return e.listRecentGamesInternal(limit, e.mgr.IsOnline())
 }
 
+// ListRecentGamesOnlineJSON probes connectivity when offline, then fetches recent games.
+func (e *Engine) ListRecentGamesOnlineJSON(limit int) (string, error) {
+	online := e.mgr.IsOnline()
+	if !online {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		online, _ = e.mgr.CheckOnline(ctx)
+		cancel()
+	}
+	return e.listRecentGamesInternal(limit, online)
+}
+
 // ListRecentGamesCachedJSON returns locally cached recent games instantly with zero network calls.
 func (e *Engine) ListRecentGamesCachedJSON(limit int) (string, error) {
 	return e.listRecentGamesInternal(limit, false)
@@ -862,7 +899,7 @@ func (e *Engine) listRecentGamesInternal(limit int, online bool) (string, error)
 	if limit <= 0 {
 		limit = 30
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	entries, err := e.mgr.BuildRecentGames(ctx, online, limit)
 	if err != nil {

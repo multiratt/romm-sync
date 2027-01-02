@@ -81,7 +81,20 @@ data class DashboardStatusDTO(
     @SerialName("platform_count") val platformCount: Int = 0,
     @SerialName("downloaded_count") val downloadedCount: Int = 0,
     @SerialName("pending_count") val pendingCount: Int = 0,
+    @SerialName("pending_session_count") val pendingSessionCount: Int = 0,
     @SerialName("conflict_count") val conflictCount: Int = 0,
+)
+
+@Serializable
+data class SyncHistoryEntryDTO(
+    val id: Long = 0,
+    val ts: String = "",
+    val kind: String = "",
+    val action: String = "",
+    @SerialName("rom_id") val romId: Int = 0,
+    @SerialName("rom_name") val romName: String = "",
+    val detail: String = "",
+    val ok: Boolean = true,
 )
 
 @Serializable

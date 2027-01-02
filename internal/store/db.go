@@ -916,6 +916,12 @@ func (s *Store) CountPendingOps() (int, error) {
 	return n, err
 }
 
+func (s *Store) CountPendingPlaySessions() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM pending_sessions`).Scan(&n)
+	return n, err
+}
+
 func (s *Store) DeletePendingOp(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM pending_ops WHERE id = ?`, id)
 	return err

@@ -523,7 +523,9 @@ func (a *App) runGameSync(req syncer.LaunchRequest) {
 		a.showToast("Played offline (no changes)", colMuted, 2*time.Second)
 	default:
 		if a.cfg.AutoSyncOnPlay {
-			if pend, _ := a.store.CountPendingOps(); pend > 0 {
+			pend, _ := a.store.CountPendingOps()
+			pendSessions, _ := a.store.CountPendingPlaySessions()
+			if pend > 0 || pendSessions > 0 {
 				a.startBackgroundQueueSync()
 				return
 			}
